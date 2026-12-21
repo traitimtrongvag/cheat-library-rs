@@ -1,7 +1,10 @@
 use std::env;
 use std::path::PathBuf;
+use std::process::Command;
 
 fn main() {
+    let target = env::var("TARGET").expect("Cargo did not provide TARGET");
+
     println!("cargo:rerun-if-changed=src/includes/dobby/libraries/arm64-v8a/");
     println!("cargo:rustc-link-search=native=src/includes/dobby/libraries/arm64-v8a");
     println!("cargo:rustc-link-lib=dylib=dobby_rs");
@@ -41,6 +44,8 @@ fn main() {
         .include("src/ImGui")
         .include("src/ImGui/backends");
 
+    build.target(&target);
+
     if std::path::Path::new("src/ImGui/thirdparty").exists() {
         build.include("src/ImGui/thirdparty");
         if std::path::Path::new("src/ImGui/thirdparty/GLES3").exists() {
@@ -58,8 +63,45 @@ fn main() {
         .file("src/ImGui/imgui_widgets.cpp")
         .file("src/ImGui/backends/imgui_impl_android.cpp")
         .file("src/ImGui/backends/imgui_impl_opengl3.cpp")
-        .file("src/ImGui/imgui_wrapper.cpp")
-        .target("aarch64-linux-android");
+        .file("src/ImGui/imgui_wrapper.cpp");
+
+    let mut bindings = bindgen::Builder::default()
+        .header("src/ImGui/imgui_wrapper.h")
+        .clang_arg("-Isrc/ImGui")
+        .clang_arg("-Isrc/ImGui/backends")
+        .clang_arg("-x")
+        .clang_arg("c++")
+        .clang_arg("-std=c++17");
+
+    if target.ends_with("-android") {
+        let compiler = build.get_compiler();
+        let output = Command::new(compiler.path())
+            .arg("-print-resource-dir")
+            .output()
+            .expect("Failed to query the Android NDK Clang resource directory");
+        if !output.status.success() {
+            panic!("Android NDK Clang failed to report its resource directory");
+        }
+
+        let resource_dir = PathBuf::from(
+            String::from_utf8(output.stdout)
+                .expect("Android NDK Clang returned a non-UTF-8 resource directory")
+                .trim(),
+        );
+        let prebuilt_dir = resource_dir
+            .ancestors()
+            .nth(3)
+            .expect("Unexpected Android NDK Clang resource directory layout");
+        let sysroot = prebuilt_dir.join("sysroot");
+        if !sysroot.is_dir() {
+            panic!("Android NDK sysroot not found at {}", sysroot.display());
+        }
+
+        bindings = bindings
+            .clang_arg(format!("--target={target}"))
+            .clang_arg(format!("--sysroot={}", sysroot.display()))
+            .clang_arg(format!("-resource-dir={}", resource_dir.display()));
+    }
     
     build.compile("imgui_android");
 
@@ -68,13 +110,7 @@ fn main() {
     println!("cargo:rustc-link-lib=static=imgui_android");
 
     let out_path = PathBuf::from(&out_dir);
-    bindgen::Builder::default()
-        .header("src/ImGui/imgui_wrapper.h")
-        .clang_arg("-Isrc/ImGui")
-        .clang_arg("-Isrc/ImGui/backends")
-        .clang_arg("-x")
-        .clang_arg("c++")
-        .clang_arg("-std=c++17")
+    bindings
         .generate()
         .expect("Unable to generate ImGui bindings")
         .write_to_file(out_path.join("imgui_bindings.rs"))

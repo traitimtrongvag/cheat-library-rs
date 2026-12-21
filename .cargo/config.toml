@@ -2,9 +2,11 @@
 target = "aarch64-linux-android"
 
 [target.aarch64-linux-android]
-linker = "aarch64-linux-android-clang"
-ar = "aarch64-linux-android-ar"
+linker = "aarch64-linux-android21-clang"
 rustflags = [
     "-Clink-arg=-Wl,--exclude-libs,libunwind.a",
     "-Clink-arg=-Wl,--exclude-libs,libgcc.a",
 ]
+
+[target.armv7-linux-androideabi]
+linker = "armv7a-linux-androideabi21-clang"

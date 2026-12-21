@@ -33,9 +33,3 @@ opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"
-
-[target.aarch64-linux-android]
-linker = "aarch64-linux-android-clang"
-
-[target.armv7-linux-androideabi]
-linker = "armv7a-linux-androideabi-clang"
