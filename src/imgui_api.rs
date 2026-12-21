@@ -1,9 +1,10 @@
 #![allow(non_snake_case, dead_code)]
 
+mod ffi;
+
+use self::ffi::*;
 use std::ffi::CString;
 use std::os::raw::{c_char, c_float, c_int};
-
-include!(concat!(env!("OUT_DIR"), "/imgui_bindings.rs"));
 
 pub const WINDOW_NO_TITLE_BAR: i32 = 1 << 0;
 pub const WINDOW_NO_RESIZE: i32 = 1 << 1;
