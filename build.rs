@@ -97,6 +97,22 @@ fn main() {
             panic!("Android NDK sysroot not found at {}", sysroot.display());
         }
 
+        if target == "aarch64-linux-android" {
+            let builtins = resource_dir.join(
+                "lib/linux/libclang_rt.builtins-aarch64-android.a"
+            );
+
+            if !builtins.is_file() {
+                panic!("Android compiler builtins not found: {}", builtins.display());
+            }
+
+            println!(
+                "cargo:rustc-link-search=native={}",
+                builtins.parent().unwrap().display()
+            );
+            println!("cargo:rustc-link-lib=static=clang_rt.builtins-aarch64-android");
+        }
+
         bindings = bindings
             .clang_arg(format!("--target={target}"))
             .clang_arg(format!("--sysroot={}", sysroot.display()))
