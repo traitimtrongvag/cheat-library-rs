@@ -45,6 +45,9 @@ fn main() {
         .include("src/ImGui/backends");
 
     build.target(&target);
+    if target.ends_with("-android") {
+        build.define("IMGUI_IMPL_OPENGL_ES3", None);
+    }
 
     if std::path::Path::new("src/ImGui/thirdparty").exists() {
         build.include("src/ImGui/thirdparty");
