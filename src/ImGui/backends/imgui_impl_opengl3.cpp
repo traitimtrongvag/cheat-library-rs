@@ -239,6 +239,12 @@ bool    ImGui_ImplOpenGL3_Init(const char* glsl_version)
     }
 #endif
 
+    if (!ImGui_ImplOpenGL3_CreateDeviceObjects())
+    {
+        ImGui_ImplOpenGL3_Shutdown();
+        return false;
+    }
+
     return true;
 }
 
@@ -501,21 +507,111 @@ bool ImGui_ImplOpenGL3_CreateFontsTexture()
     unsigned char* pixels;
     int width, height;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);   // Load as RGBA 32-bit (75% of the memory is wasted, but default font is so small) because it is more likely to be compatible with user's existing shaders. If your ImTextureId represent a higher-level concept than just a GL texture id, consider calling GetTexDataAsAlpha8() instead to save on GPU memory.
+    if (pixels == nullptr || width <= 0 || height <= 0)
+        return false;
 
     GLint last_texture;
     GL_CALL(glGetIntegerv(GL_TEXTURE_BINDING_2D, &last_texture));
-    GL_CALL(glGenTextures(1, &bd->FontTexture));
-    GL_CALL(glBindTexture(GL_TEXTURE_2D, bd->FontTexture));
+    GLuint new_font_texture = 0;
+    GL_CALL(glGenTextures(1, &new_font_texture));
+    if (new_font_texture == 0)
+        return false;
+
+    GL_CALL(glBindTexture(GL_TEXTURE_2D, new_font_texture));
     GL_CALL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
     GL_CALL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
+    GL_CALL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
+    GL_CALL(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+    GLint last_unpack_alignment = 0;
+    GL_CALL(glGetIntegerv(GL_UNPACK_ALIGNMENT, &last_unpack_alignment));
+    GL_CALL(glPixelStorei(GL_UNPACK_ALIGNMENT, 1));
 #ifdef GL_UNPACK_ROW_LENGTH // Not on WebGL/ES
+    GLint last_unpack_row_length = 0;
+    GL_CALL(glGetIntegerv(GL_UNPACK_ROW_LENGTH, &last_unpack_row_length));
     GL_CALL(glPixelStorei(GL_UNPACK_ROW_LENGTH, 0));
 #endif
+#ifdef GL_UNPACK_SKIP_PIXELS
+    GLint last_unpack_skip_pixels = 0;
+    GL_CALL(glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &last_unpack_skip_pixels));
+    GL_CALL(glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0));
+#endif
+#ifdef GL_UNPACK_SKIP_ROWS
+    GLint last_unpack_skip_rows = 0;
+    GL_CALL(glGetIntegerv(GL_UNPACK_SKIP_ROWS, &last_unpack_skip_rows));
+    GL_CALL(glPixelStorei(GL_UNPACK_SKIP_ROWS, 0));
+#endif
+#ifdef GL_PIXEL_UNPACK_BUFFER
+    GLint last_pixel_unpack_buffer = 0;
+    GL_CALL(glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &last_pixel_unpack_buffer));
+    GL_CALL(glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0));
+#endif
+    auto restore_upload_state = [&](GLint texture) {
+        GL_CALL(glBindTexture(GL_TEXTURE_2D, texture));
+        GL_CALL(glPixelStorei(GL_UNPACK_ALIGNMENT, last_unpack_alignment));
+#ifdef GL_UNPACK_ROW_LENGTH
+        GL_CALL(glPixelStorei(GL_UNPACK_ROW_LENGTH, last_unpack_row_length));
+#endif
+#ifdef GL_UNPACK_SKIP_PIXELS
+        GL_CALL(glPixelStorei(GL_UNPACK_SKIP_PIXELS, last_unpack_skip_pixels));
+#endif
+#ifdef GL_UNPACK_SKIP_ROWS
+        GL_CALL(glPixelStorei(GL_UNPACK_SKIP_ROWS, last_unpack_skip_rows));
+#endif
+#ifdef GL_PIXEL_UNPACK_BUFFER
+        GL_CALL(glBindBuffer(GL_PIXEL_UNPACK_BUFFER, last_pixel_unpack_buffer));
+#endif
+    };
     GL_CALL(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels));
 
-    io.Fonts->SetTexID((ImTextureID)(intptr_t)bd->FontTexture);
+#if !defined(IMGUI_IMPL_OPENGL_ES2) && defined(GL_DRAW_FRAMEBUFFER_BINDING) && defined(GL_READ_FRAMEBUFFER_BINDING)
+    GLint last_draw_framebuffer = 0;
+    GLint last_read_framebuffer = 0;
+    GL_CALL(glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &last_draw_framebuffer));
+    GL_CALL(glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &last_read_framebuffer));
+#else
+    GLint last_framebuffer = 0;
+    GL_CALL(glGetIntegerv(GL_FRAMEBUFFER_BINDING, &last_framebuffer));
+#endif
+    GLuint validation_framebuffer = 0;
+    GL_CALL(glGenFramebuffers(1, &validation_framebuffer));
+    if (validation_framebuffer == 0)
+    {
+        GL_CALL(glDeleteTextures(1, &new_font_texture));
+        restore_upload_state(last_texture);
+        fprintf(stderr, "ERROR: ImGui_ImplOpenGL3_CreateFontsTexture: failed to validate font texture\n");
+        return false;
+    }
+    GL_CALL(glBindFramebuffer(GL_FRAMEBUFFER, validation_framebuffer));
+    GL_CALL(glFramebufferTexture2D(
+        GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, new_font_texture, 0));
+    const bool texture_complete =
+        glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+#if !defined(IMGUI_IMPL_OPENGL_ES2) && defined(GL_DRAW_FRAMEBUFFER_BINDING) && defined(GL_READ_FRAMEBUFFER_BINDING)
+    GL_CALL(glBindFramebuffer(GL_DRAW_FRAMEBUFFER, last_draw_framebuffer));
+    GL_CALL(glBindFramebuffer(GL_READ_FRAMEBUFFER, last_read_framebuffer));
+#else
+    GL_CALL(glBindFramebuffer(GL_FRAMEBUFFER, last_framebuffer));
+#endif
+    GL_CALL(glDeleteFramebuffers(1, &validation_framebuffer));
+    if (!texture_complete)
+    {
+        GL_CALL(glDeleteTextures(1, &new_font_texture));
+        restore_upload_state(last_texture);
+        fprintf(stderr, "ERROR: ImGui_ImplOpenGL3_CreateFontsTexture: incomplete font texture\n");
+        return false;
+    }
 
-    GL_CALL(glBindTexture(GL_TEXTURE_2D, last_texture));
+    const GLuint previous_font_texture = bd->FontTexture;
+    if (previous_font_texture != 0)
+        GL_CALL(glDeleteTextures(1, &previous_font_texture));
+    bd->FontTexture = new_font_texture;
+    io.Fonts->SetTexID((ImTextureID)(intptr_t)new_font_texture);
+
+    const GLint restore_texture =
+        previous_font_texture != 0 && last_texture == (GLint)previous_font_texture
+            ? (GLint)new_font_texture
+            : last_texture;
+    restore_upload_state(restore_texture);
 
     return true;
 }
@@ -571,6 +667,10 @@ static bool CheckProgram(GLuint handle, const char* desc)
 bool    ImGui_ImplOpenGL3_CreateDeviceObjects()
 {
     ImGui_ImplOpenGL3_Data* bd = ImGui_ImplOpenGL3_GetBackendData();
+    if (bd == nullptr)
+        return false;
+    if (bd->ShaderHandle != 0)
+        return true;
 
     GLint last_texture, last_array_buffer;
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &last_texture);
@@ -579,6 +679,37 @@ bool    ImGui_ImplOpenGL3_CreateDeviceObjects()
     GLint last_vertex_array;
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &last_vertex_array);
 #endif
+    auto restore_state = [&]() {
+        glBindTexture(GL_TEXTURE_2D, last_texture);
+        glBindBuffer(GL_ARRAY_BUFFER, last_array_buffer);
+#ifdef IMGUI_IMPL_OPENGL_USE_VERTEX_ARRAY
+        glBindVertexArray((GLuint)last_vertex_array);
+#endif
+    };
+    auto cleanup_partial_objects = [&]() {
+        if (bd->VboHandle != 0)
+        {
+            glDeleteBuffers(1, &bd->VboHandle);
+            bd->VboHandle = 0;
+        }
+        if (bd->ElementsHandle != 0)
+        {
+            glDeleteBuffers(1, &bd->ElementsHandle);
+            bd->ElementsHandle = 0;
+        }
+        if (bd->ShaderHandle != 0)
+        {
+            glDeleteProgram(bd->ShaderHandle);
+            bd->ShaderHandle = 0;
+        }
+        bd->AttribLocationTex = 0;
+        bd->AttribLocationProjMtx = 0;
+        bd->AttribLocationVtxPos = 0;
+        bd->AttribLocationVtxUV = 0;
+        bd->AttribLocationVtxColor = 0;
+        restore_state();
+        return false;
+    };
 
     int glsl_version = 130;
     sscanf(bd->GlslVersionString, "#version %d", &glsl_version);
@@ -710,24 +841,42 @@ bool    ImGui_ImplOpenGL3_CreateDeviceObjects()
     GLuint vert_handle = glCreateShader(GL_VERTEX_SHADER);
     glShaderSource(vert_handle, 2, vertex_shader_with_version, nullptr);
     glCompileShader(vert_handle);
-    CheckShader(vert_handle, "vertex shader");
+    if (!CheckShader(vert_handle, "vertex shader"))
+    {
+        glDeleteShader(vert_handle);
+        restore_state();
+        return false;
+    }
 
     const GLchar* fragment_shader_with_version[2] = { bd->GlslVersionString, fragment_shader };
     GLuint frag_handle = glCreateShader(GL_FRAGMENT_SHADER);
     glShaderSource(frag_handle, 2, fragment_shader_with_version, nullptr);
     glCompileShader(frag_handle);
-    CheckShader(frag_handle, "fragment shader");
+    if (!CheckShader(frag_handle, "fragment shader"))
+    {
+        glDeleteShader(vert_handle);
+        glDeleteShader(frag_handle);
+        restore_state();
+        return false;
+    }
 
-    bd->ShaderHandle = glCreateProgram();
-    glAttachShader(bd->ShaderHandle, vert_handle);
-    glAttachShader(bd->ShaderHandle, frag_handle);
-    glLinkProgram(bd->ShaderHandle);
-    CheckProgram(bd->ShaderHandle, "shader program");
+    GLuint shader_program = glCreateProgram();
+    glAttachShader(shader_program, vert_handle);
+    glAttachShader(shader_program, frag_handle);
+    glLinkProgram(shader_program);
+    const bool program_linked = CheckProgram(shader_program, "shader program");
 
-    glDetachShader(bd->ShaderHandle, vert_handle);
-    glDetachShader(bd->ShaderHandle, frag_handle);
+    glDetachShader(shader_program, vert_handle);
+    glDetachShader(shader_program, frag_handle);
     glDeleteShader(vert_handle);
     glDeleteShader(frag_handle);
+    if (!program_linked)
+    {
+        glDeleteProgram(shader_program);
+        restore_state();
+        return false;
+    }
+    bd->ShaderHandle = shader_program;
 
     bd->AttribLocationTex = glGetUniformLocation(bd->ShaderHandle, "Texture");
     bd->AttribLocationProjMtx = glGetUniformLocation(bd->ShaderHandle, "ProjMtx");
@@ -737,14 +886,13 @@ bool    ImGui_ImplOpenGL3_CreateDeviceObjects()
 
     glGenBuffers(1, &bd->VboHandle);
     glGenBuffers(1, &bd->ElementsHandle);
+    if (bd->VboHandle == 0 || bd->ElementsHandle == 0)
+        return cleanup_partial_objects();
 
-    ImGui_ImplOpenGL3_CreateFontsTexture();
+    if (!ImGui_ImplOpenGL3_CreateFontsTexture())
+        return cleanup_partial_objects();
 
-    glBindTexture(GL_TEXTURE_2D, last_texture);
-    glBindBuffer(GL_ARRAY_BUFFER, last_array_buffer);
-#ifdef IMGUI_IMPL_OPENGL_USE_VERTEX_ARRAY
-    glBindVertexArray(last_vertex_array);
-#endif
+    restore_state();
 
     return true;
 }

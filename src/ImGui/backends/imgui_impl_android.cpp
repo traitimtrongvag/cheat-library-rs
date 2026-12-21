@@ -240,6 +240,8 @@ void ImGui_ImplAndroid_Shutdown()
 {
     ImGuiIO& io = ImGui::GetIO();
     io.BackendPlatformName = nullptr;
+    g_Window = nullptr;
+    g_Time = 0.0;
 }
 
 void ImGui_ImplAndroid_NewFrame(int width, int height)

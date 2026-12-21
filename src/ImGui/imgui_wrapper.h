@@ -3,19 +3,30 @@
 
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-void ImGui_CreateContext();
+bool ImGui_CreateContext();
+void ImGui_Shutdown();
 bool ImGui_InitOpenGL3(const char* glsl_version);
-void ImGui_AndroidNewFrame(int width, int height);
-void ImGui_OpenGL3NewFrame();
-void ImGui_NewFrame();
-void ImGui_Render();
-void ImGui_EndFrame();
-void ImGui_RenderDrawData();
+bool ImGui_ApplyTheme(int theme);
+int ImGui_FontAddFromMemoryTTF(const unsigned char* data, size_t data_size,
+                               float pixel_size, bool merge,
+                               const uint16_t* glyph_ranges, size_t range_count);
+int ImGui_FontAddNotoMono(float pixel_size, bool merge);
+bool ImGui_FontAtlasRebuild();
+bool ImGui_FontSetGlobalScale(float scale);
+bool ImGui_FontPush(int font_id);
+bool ImGui_FontPop();
+bool ImGui_AndroidNewFrame(int width, int height);
+bool ImGui_OpenGL3NewFrame();
+bool ImGui_NewFrame();
+bool ImGui_Render();
+bool ImGui_EndFrame();
+bool ImGui_RenderDrawData();
 
 void ImGui_Text(const char* text);
 bool ImGui_Button(const char* label, float width, float height);

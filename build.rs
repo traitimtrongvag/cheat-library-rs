@@ -13,6 +13,11 @@ fn main() {
     let required_files = [
         "src/ImGui/imgui_wrapper.h",
         "src/ImGui/imgui_wrapper.cpp", 
+        "src/ImGui/Font.h",
+        "src/ImGui/Themes.h",
+        "src/ImGui/gradient.h",
+        "src/ImGui/backends/imgui_impl_android.h",
+        "src/ImGui/backends/imgui_impl_opengl3.h",
         "src/ImGui/imgui.cpp",
         "src/ImGui/imgui_draw.cpp",
         "src/ImGui/imgui_tables.cpp",
