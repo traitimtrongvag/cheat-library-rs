@@ -2,6 +2,7 @@
 #include "imgui_impl_android.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_wrapper.h"
+#include "imgui_internal.h"
 #include "Font.h"
 #include "Themes.h"
 
@@ -20,6 +21,7 @@ bool g_platform_frame_ready = false;
 bool g_draw_data_ready = false;
 size_t g_font_stack_depth = 0;
 std::vector<ImFont*> g_fonts;
+std::vector<int> g_font_config_indices;
 std::deque<std::vector<ImWchar>> g_owned_glyph_ranges;
 
 void PopTrackedFonts() {
@@ -27,6 +29,18 @@ void PopTrackedFonts() {
         ImGui::PopFont();
         --g_font_stack_depth;
     }
+}
+
+int FindFontIndex(const ImFontAtlas* atlas, const ImFont* font) {
+    if (font == nullptr) {
+        return -1;
+    }
+    for (int i = 0; i < atlas->Fonts.Size; ++i) {
+        if (atlas->Fonts[i] == font) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 int AddFontToAtlas(const unsigned char* data, size_t data_size, float pixel_size,
@@ -50,6 +64,7 @@ int AddFontToAtlas(const unsigned char* data, size_t data_size, float pixel_size
     config.OversampleH = 2;
     config.OversampleV = 2;
 
+    const int config_index = io.Fonts->ConfigData.Size;
     ImFont* font = io.Fonts->AddFontFromMemoryTTF(
         const_cast<unsigned char*>(data), static_cast<int>(data_size), pixel_size,
         &config, glyph_ranges);
@@ -59,6 +74,7 @@ int AddFontToAtlas(const unsigned char* data, size_t data_size, float pixel_size
 
     const int font_id = static_cast<int>(g_fonts.size());
     g_fonts.push_back(font);
+    g_font_config_indices.push_back(config_index);
     return font_id;
 }
 
@@ -98,6 +114,7 @@ extern "C" void ImGui_Shutdown() {
     g_platform_frame_ready = false;
     g_draw_data_ready = false;
     g_fonts.clear();
+    g_font_config_indices.clear();
     g_owned_glyph_ranges.clear();
     g_font_stack_depth = 0;
 }
@@ -194,10 +211,79 @@ extern "C" bool ImGui_FontAtlasRebuild() {
         return false;
     }
 
-    if (!ImGui::GetIO().Fonts->Build()) {
+    ImGuiIO& io = ImGui::GetIO();
+    ImFontAtlas* previous_atlas = io.Fonts;
+    ImFontAtlas* candidate = IM_NEW(ImFontAtlas)();
+    candidate->Flags = previous_atlas->Flags;
+    candidate->TexDesiredWidth = previous_atlas->TexDesiredWidth;
+    candidate->TexGlyphPadding = previous_atlas->TexGlyphPadding;
+    candidate->UserData = previous_atlas->UserData;
+    candidate->FontBuilderIO = previous_atlas->FontBuilderIO;
+    candidate->FontBuilderFlags = previous_atlas->FontBuilderFlags;
+
+    std::vector<ImFont*> config_fonts;
+    config_fonts.reserve(static_cast<size_t>(previous_atlas->ConfigData.Size));
+    for (const ImFontConfig& previous_config : previous_atlas->ConfigData) {
+        ImFontConfig config = previous_config;
+        config.FontDataOwnedByAtlas = false;
+        config.DstFont = nullptr;
+        ImFont* font = candidate->AddFont(&config);
+        if (font == nullptr) {
+            IM_DELETE(candidate);
+            return false;
+        }
+        config_fonts.push_back(font);
+    }
+
+    if (!candidate->Build()) {
+        IM_DELETE(candidate);
         return false;
     }
-    return !g_renderer_initialized || ImGui_ImplOpenGL3_CreateFontsTexture();
+
+    std::vector<ImFont*> rebuilt_fonts;
+    rebuilt_fonts.reserve(g_font_config_indices.size());
+    for (int config_index : g_font_config_indices) {
+        if (config_index < 0 || config_index >= static_cast<int>(config_fonts.size())) {
+            IM_DELETE(candidate);
+            return false;
+        }
+        rebuilt_fonts.push_back(config_fonts[static_cast<size_t>(config_index)]);
+    }
+
+    if (g_renderer_initialized) {
+        if (!ImGui_ImplOpenGL3_CreateFontsTextureForAtlas(candidate)) {
+            IM_DELETE(candidate);
+            return false;
+        }
+    } else {
+        candidate->SetTexID(previous_atlas->TexID);
+    }
+
+    ImGuiContext& context = *ImGui::GetCurrentContext();
+    ImFont* previous_current_font = context.Font;
+    const int current_font_index = FindFontIndex(previous_atlas, previous_current_font);
+    const int default_font_index = FindFontIndex(previous_atlas, io.FontDefault);
+    for (int i = 0; i < context.FontStack.Size; ++i) {
+        const int font_index = FindFontIndex(previous_atlas, context.FontStack[i]);
+        if (font_index >= 0 && font_index < candidate->Fonts.Size) {
+            context.FontStack[i] = candidate->Fonts[font_index];
+        }
+    }
+    if (default_font_index >= 0 && default_font_index < candidate->Fonts.Size) {
+        io.FontDefault = candidate->Fonts[default_font_index];
+    }
+
+    context.FontAtlasOwnedByContext = false;
+    io.Fonts = candidate;
+    context.FontAtlasOwnedByContext = true;
+    g_fonts.swap(rebuilt_fonts);
+    if (current_font_index >= 0 && current_font_index < candidate->Fonts.Size) {
+        ImGui::SetCurrentFont(candidate->Fonts[current_font_index]);
+    } else if (candidate->Fonts.Size > 0) {
+        ImGui::SetCurrentFont(candidate->Fonts[0]);
+    }
+    IM_DELETE(previous_atlas);
+    return true;
 }
 
 extern "C" bool ImGui_FontSetGlobalScale(float scale) {

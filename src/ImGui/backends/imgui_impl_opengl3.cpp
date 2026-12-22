@@ -499,14 +499,15 @@ void    ImGui_ImplOpenGL3_RenderDrawData(ImDrawData* draw_data)
     (void)bd; // Not all compilation paths use this
 }
 
-bool ImGui_ImplOpenGL3_CreateFontsTexture()
+static bool ImGui_ImplOpenGL3_CreateFontsTexture(ImFontAtlas* atlas)
 {
-    ImGuiIO& io = ImGui::GetIO();
     ImGui_ImplOpenGL3_Data* bd = ImGui_ImplOpenGL3_GetBackendData();
+    if (bd == nullptr || atlas == nullptr)
+        return false;
 
     unsigned char* pixels;
     int width, height;
-    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);   // Load as RGBA 32-bit (75% of the memory is wasted, but default font is so small) because it is more likely to be compatible with user's existing shaders. If your ImTextureId represent a higher-level concept than just a GL texture id, consider calling GetTexDataAsAlpha8() instead to save on GPU memory.
+    atlas->GetTexDataAsRGBA32(&pixels, &width, &height);   // Load as RGBA 32-bit (75% of the memory is wasted, but default font is so small) because it is more likely to be compatible with user's existing shaders. If your ImTextureId represent a higher-level concept than just a GL texture id, consider calling GetTexDataAsAlpha8() instead to save on GPU memory.
     if (pixels == nullptr || width <= 0 || height <= 0)
         return false;
 
@@ -605,7 +606,7 @@ bool ImGui_ImplOpenGL3_CreateFontsTexture()
     if (previous_font_texture != 0)
         GL_CALL(glDeleteTextures(1, &previous_font_texture));
     bd->FontTexture = new_font_texture;
-    io.Fonts->SetTexID((ImTextureID)(intptr_t)new_font_texture);
+    atlas->SetTexID((ImTextureID)(intptr_t)new_font_texture);
 
     const GLint restore_texture =
         previous_font_texture != 0 && last_texture == (GLint)previous_font_texture
@@ -614,6 +615,17 @@ bool ImGui_ImplOpenGL3_CreateFontsTexture()
     restore_upload_state(restore_texture);
 
     return true;
+}
+
+bool ImGui_ImplOpenGL3_CreateFontsTextureForAtlas(ImFontAtlas* atlas)
+{
+    return ImGui_ImplOpenGL3_CreateFontsTexture(atlas);
+}
+
+bool ImGui_ImplOpenGL3_CreateFontsTexture()
+{
+    ImGuiIO& io = ImGui::GetIO();
+    return ImGui_ImplOpenGL3_CreateFontsTexture(io.Fonts);
 }
 
 void ImGui_ImplOpenGL3_DestroyFontsTexture()
@@ -839,6 +851,12 @@ bool    ImGui_ImplOpenGL3_CreateDeviceObjects()
 
     const GLchar* vertex_shader_with_version[2] = { bd->GlslVersionString, vertex_shader };
     GLuint vert_handle = glCreateShader(GL_VERTEX_SHADER);
+    if (vert_handle == 0)
+    {
+        fprintf(stderr, "ERROR: ImGui_ImplOpenGL3_CreateDeviceObjects: failed to create vertex shader\n");
+        restore_state();
+        return false;
+    }
     glShaderSource(vert_handle, 2, vertex_shader_with_version, nullptr);
     glCompileShader(vert_handle);
     if (!CheckShader(vert_handle, "vertex shader"))
@@ -850,6 +868,13 @@ bool    ImGui_ImplOpenGL3_CreateDeviceObjects()
 
     const GLchar* fragment_shader_with_version[2] = { bd->GlslVersionString, fragment_shader };
     GLuint frag_handle = glCreateShader(GL_FRAGMENT_SHADER);
+    if (frag_handle == 0)
+    {
+        fprintf(stderr, "ERROR: ImGui_ImplOpenGL3_CreateDeviceObjects: failed to create fragment shader\n");
+        glDeleteShader(vert_handle);
+        restore_state();
+        return false;
+    }
     glShaderSource(frag_handle, 2, fragment_shader_with_version, nullptr);
     glCompileShader(frag_handle);
     if (!CheckShader(frag_handle, "fragment shader"))
@@ -861,6 +886,14 @@ bool    ImGui_ImplOpenGL3_CreateDeviceObjects()
     }
 
     GLuint shader_program = glCreateProgram();
+    if (shader_program == 0)
+    {
+        fprintf(stderr, "ERROR: ImGui_ImplOpenGL3_CreateDeviceObjects: failed to create shader program\n");
+        glDeleteShader(vert_handle);
+        glDeleteShader(frag_handle);
+        restore_state();
+        return false;
+    }
     glAttachShader(shader_program, vert_handle);
     glAttachShader(shader_program, frag_handle);
     glLinkProgram(shader_program);
