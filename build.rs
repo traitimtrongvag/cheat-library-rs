@@ -5,14 +5,32 @@ use std::process::Command;
 fn main() {
     let target = env::var("TARGET").expect("Cargo did not provide TARGET");
 
-    println!("cargo:rerun-if-changed=src/includes/dobby/libraries/arm64-v8a/");
-    println!("cargo:rustc-link-search=native=src/includes/dobby/libraries/arm64-v8a");
-    println!("cargo:rustc-link-lib=dylib=dobby_rs");
-    println!("cargo:rustc-link-lib=dylib=dobby");
+    let target_abi = match target.as_str() {
+        "aarch64-linux-android" => "arm64-v8a",
+        "armv7-linux-androideabi" => "armeabi-v7a",
+        "i686-linux-android" => "x86",
+        "x86_64-linux-android" => "x86_64",
+        _ => panic!("Unsupported Android ABI for Dobby: {target}"),
+    };
+    let dobby_library_dir = PathBuf::from("src/includes/dobby/libraries").join(target_abi);
+    let dobby_archive = dobby_library_dir.join("libdobby.a");
+    if !dobby_archive.is_file() {
+        panic!("Dobby static archive not found: {}", dobby_archive.display());
+    }
+    println!("cargo:rerun-if-changed={}", dobby_archive.display());
+    println!(
+        "cargo:rustc-link-search=native={}",
+        dobby_library_dir.display()
+    );
 
     let required_files = [
         "src/ImGui/imgui_wrapper.h",
         "src/ImGui/imgui_wrapper.cpp", 
+        "src/ImGui/Font.h",
+        "src/ImGui/Themes.h",
+        "src/ImGui/gradient.h",
+        "src/ImGui/backends/imgui_impl_android.h",
+        "src/ImGui/backends/imgui_impl_opengl3.h",
         "src/ImGui/imgui.cpp",
         "src/ImGui/imgui_draw.cpp",
         "src/ImGui/imgui_tables.cpp",
@@ -35,7 +53,7 @@ fn main() {
         .flag("-fPIC")
         .flag("-fno-rtti")
         .flag("-fno-exceptions")
-        .flag("-Wno-nontrivial-memcall")
+        .flag("-Wno-nontrivial-memaccess")
         .flag("-Wno-deprecated-declarations")
         .flag("-Wno-unused-variable")
         .flag("-Wno-unused-parameter")
@@ -74,7 +92,9 @@ fn main() {
         .clang_arg("-Isrc/ImGui/backends")
         .clang_arg("-x")
         .clang_arg("c++")
-        .clang_arg("-std=c++17");
+        .clang_arg("-std=c++17")
+        .allowlist_function("^ImGui_.*$")
+        .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()));
 
     if target.ends_with("-android") {
         let compiler = build.get_compiler();
@@ -139,5 +159,6 @@ fn main() {
     println!("cargo:rustc-link-lib=EGL");
     println!("cargo:rustc-link-lib=android");
     println!("cargo:rustc-link-lib=log");
+    println!("cargo:rustc-link-lib=dl");
     println!("cargo:rustc-link-lib=c++_shared");
 }
