@@ -93,7 +93,7 @@ fn main() {
         .clang_arg("-x")
         .clang_arg("c++")
         .clang_arg("-std=c++17")
-        .allowlist_function("^ImGui_.*$")
+        .allowlist_function("^(ImGui_.*|DrawImGuiStyle_Wrapper)$")
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()));
 
     if target.ends_with("-android") {
