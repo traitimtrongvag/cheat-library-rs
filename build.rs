@@ -52,6 +52,8 @@ fn main() {
     let mut build = cc::Build::new();
     build
         .cpp(true)
+        .cpp_link_stdlib("c++_static")
+        .cpp_link_stdlib_static(true)
         .flag("-std=c++17")
         .flag("-fPIC")
         .flag("-fno-rtti")
@@ -238,5 +240,7 @@ fn main() {
     println!("cargo:rustc-link-lib=android");
     println!("cargo:rustc-link-lib=log");
     println!("cargo:rustc-link-lib=dl");
-    println!("cargo:rustc-link-lib=c++_shared");
+    println!("cargo:rustc-link-lib=static=c++abi");
+    println!("cargo:rustc-link-arg=-Wl,--exclude-libs,libc++_static.a");
+    println!("cargo:rustc-link-arg=-Wl,--exclude-libs,libc++abi.a");
 }
