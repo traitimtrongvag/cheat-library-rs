@@ -2,6 +2,7 @@
 #define CHEAT_LIBRARY_RS_H
 
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -44,6 +45,20 @@ int32_t cheat_library_rs_shutdown(void);
 
 /* Returns a NUL-terminated static version string owned by the library. */
 const char *cheat_library_rs_version(void);
+int cheat_library_rs_save_menu_config(bool volume_shortcut, bool hide_icon);
+int cheat_library_rs_load_menu_config(bool* volume_shortcut, bool* hide_icon);
+int cheat_library_rs_delete_menu_config(void);
+int cheat_library_rs_open_url(const char* url);
+
+/*
+ * Available only when built with Cargo feature "substrate". The backend is
+ * implemented on armeabi-v7a, x86, and x86_64; other ABIs report unavailable.
+ */
+#ifdef CHEAT_LIBRARY_RS_SUBSTRATE
+int32_t cheat_library_rs_substrate_available(void);
+int32_t cheat_library_rs_substrate_hook(
+    void *target, void *replacement, void **original);
+#endif
 
 /*
  * Initialize, render, and shut down the ImGui overlay on the EGL render thread

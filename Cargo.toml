@@ -24,6 +24,11 @@ jni = "0.21"
 rand = "0.8"
 md5 = "0.7"
 
+[features]
+default = []
+xdl = []
+substrate = []
+
 [profile.release]
 opt-level = 3
 lto = true

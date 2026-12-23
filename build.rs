@@ -15,7 +15,10 @@ fn main() {
     let dobby_library_dir = PathBuf::from("src/includes/dobby/libraries").join(target_abi);
     let dobby_archive = dobby_library_dir.join("libdobby.a");
     if !dobby_archive.is_file() {
-        panic!("Dobby static archive not found: {}", dobby_archive.display());
+        panic!(
+            "Dobby static archive not found: {}",
+            dobby_archive.display()
+        );
     }
     println!("cargo:rerun-if-changed={}", dobby_archive.display());
     println!(
@@ -25,7 +28,7 @@ fn main() {
 
     let required_files = [
         "src/ImGui/imgui_wrapper.h",
-        "src/ImGui/imgui_wrapper.cpp", 
+        "src/ImGui/imgui_wrapper.cpp",
         "src/ImGui/Font.h",
         "src/ImGui/Themes.h",
         "src/ImGui/gradient.h",
@@ -65,6 +68,80 @@ fn main() {
     build.target(&target);
     if target.ends_with("-android") {
         build.define("IMGUI_IMPL_OPENGL_ES3", None);
+    }
+
+    if env::var_os("CARGO_FEATURE_XDL").is_some() {
+        let mut xdl = cc::Build::new();
+        xdl.cpp(false)
+            .flag("-std=c99")
+            .flag("-fPIC")
+            .include("src/includes/xdl");
+        xdl.target(&target);
+        for file in [
+            "src/includes/xdl/xdl.c",
+            "src/includes/xdl/xdl_iterate.c",
+            "src/includes/xdl/xdl_linker.c",
+            "src/includes/xdl/xdl_lzma.c",
+            "src/includes/xdl/xdl_util.c",
+        ] {
+            xdl.file(file);
+            println!("cargo:rerun-if-changed={file}");
+        }
+        xdl.compile("xdl");
+        println!("cargo:rustc-link-lib=static=xdl");
+    }
+
+    if env::var_os("CARGO_FEATURE_SUBSTRATE").is_some() {
+        match target.as_str() {
+            "armv7-linux-androideabi" | "i686-linux-android" | "x86_64-linux-android" => {
+                let mut substrate = cc::Build::new();
+                substrate
+                    .cpp(true)
+                    .flag("-std=c++17")
+                    .flag("-fPIC")
+                    .flag("-fno-rtti")
+                    .flag("-fno-exceptions")
+                    .include("src/includes/substrate")
+                    .file("src/includes/substrate/SubstrateDebug.cpp")
+                    .file("src/includes/substrate/SubstrateHook.cpp")
+                    .file("src/includes/substrate/SubstratePosixMemory.cpp");
+                substrate.target(&target);
+
+                for file in [
+                    "Buffer.hpp",
+                    "CydiaSubstrate.h",
+                    "SubstrateARM.hpp",
+                    "SubstrateDebug.cpp",
+                    "SubstrateDebug.hpp",
+                    "SubstrateHook.cpp",
+                    "SubstrateHook.h",
+                    "SubstrateLog.hpp",
+                    "SubstratePosixMemory.cpp",
+                    "SubstrateX86.hpp",
+                ] {
+                    println!("cargo:rerun-if-changed=src/includes/substrate/{file}");
+                }
+
+                substrate.compile("substrate");
+
+                if target != "armv7-linux-androideabi" {
+                    let mut hde = cc::Build::new();
+                    hde.include("src/includes/substrate")
+                        .file("src/includes/substrate/hde64.c");
+                    hde.target(&target);
+                    hde.compile("substrate_hde64");
+                    println!("cargo:rerun-if-changed=src/includes/substrate/hde64.c");
+                    println!("cargo:rerun-if-changed=src/includes/substrate/hde64.h");
+                    println!("cargo:rerun-if-changed=src/includes/substrate/table64.h");
+                }
+            }
+            "aarch64-linux-android" => {
+                println!(
+                    "cargo:warning=The vendored Substrate implementation has no AArch64 hook backend; substrate API reports unavailable"
+                );
+            }
+            _ => panic!("Substrate backend is unsupported for Android target {target}"),
+        }
     }
 
     if std::path::Path::new("src/ImGui/thirdparty").exists() {
@@ -121,12 +198,13 @@ fn main() {
         }
 
         if target == "aarch64-linux-android" {
-            let builtins = resource_dir.join(
-                "lib/linux/libclang_rt.builtins-aarch64-android.a"
-            );
+            let builtins = resource_dir.join("lib/linux/libclang_rt.builtins-aarch64-android.a");
 
             if !builtins.is_file() {
-                panic!("Android compiler builtins not found: {}", builtins.display());
+                panic!(
+                    "Android compiler builtins not found: {}",
+                    builtins.display()
+                );
             }
 
             println!(
@@ -141,7 +219,7 @@ fn main() {
             .clang_arg(format!("--sysroot={}", sysroot.display()))
             .clang_arg(format!("-resource-dir={}", resource_dir.display()));
     }
-    
+
     build.compile("imgui_android");
 
     let out_dir = env::var("OUT_DIR").unwrap();

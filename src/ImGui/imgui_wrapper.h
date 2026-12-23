@@ -64,6 +64,9 @@ bool ImGui_DrawTextAt(float x, float y, float r, float g, float b, float a,
 bool ImGui_SetLogoTextureRGBA(const unsigned char* pixels, size_t byte_count,
                               int width, int height);
 bool ImGui_DrawLogoAt(float x, float y, float width, float height, float alpha);
+bool ImGui_SetTextureRGBA(const unsigned char* pixels, size_t byte_count,
+                          int width, int height);
+bool ImGui_DrawTextureAt(float x, float y, float width, float height, float alpha);
 bool ImGui_GetStyleColor(int index, float* r, float* g, float* b, float* a);
 bool ImGui_SetMouseCursor(int cursor);
 bool ImGui_SetWindowFontScale(float scale);

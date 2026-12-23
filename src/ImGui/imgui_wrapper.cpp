@@ -23,6 +23,7 @@ bool g_renderer_frame_ready = false;
 bool g_platform_frame_ready = false;
 bool g_draw_data_ready = false;
 GLuint g_logo_texture = 0;
+GLuint g_texture = 0;
 size_t g_font_stack_depth = 0;
 std::vector<ImFont*> g_fonts;
 std::vector<int> g_font_config_indices;
@@ -93,7 +94,11 @@ void ShutdownContext(bool gl_context_current) {
     if (g_logo_texture != 0 && gl_context_current) {
         glDeleteTextures(1, &g_logo_texture);
     }
+    if (g_texture != 0 && gl_context_current) {
+        glDeleteTextures(1, &g_texture);
+    }
     g_logo_texture = 0;
+    g_texture = 0;
     if (ImGui::GetCurrentContext() != nullptr && g_renderer_initialized) {
         if (gl_context_current) {
             ImGui_ImplOpenGL3_Shutdown();
@@ -689,6 +694,61 @@ extern "C" bool ImGui_DrawLogoAt(
 
     ImGui::GetWindowDrawList()->AddImage(
         (ImTextureID)(intptr_t)g_logo_texture,
+        ImVec2(x, y), ImVec2(x + width, y + height),
+        ImVec2(0, 0), ImVec2(1, 1),
+        ImGui::ColorConvertFloat4ToU32(ImVec4(1, 1, 1, alpha)));
+    return true;
+}
+
+extern "C" bool ImGui_SetTextureRGBA(
+    const unsigned char* pixels, size_t byte_count, int width, int height) {
+    if (ImGui::GetCurrentContext() == nullptr || !g_renderer_initialized ||
+        g_frame_active || pixels == nullptr || width <= 0 || height <= 0 ||
+        static_cast<size_t>(width) > std::numeric_limits<size_t>::max() /
+                                         static_cast<size_t>(height) / 4 ||
+        byte_count != static_cast<size_t>(width) * static_cast<size_t>(height) * 4) {
+        return false;
+    }
+
+    GLint previous_texture = 0;
+    GLint previous_unpack_alignment = 4;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &previous_unpack_alignment);
+
+    GLuint texture = 0;
+    glGenTextures(1, &texture);
+    if (texture == 0) {
+        return false;
+    }
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, previous_unpack_alignment);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture));
+
+    if (g_texture != 0) {
+        glDeleteTextures(1, &g_texture);
+    }
+    g_texture = texture;
+    return true;
+}
+
+extern "C" bool ImGui_DrawTextureAt(
+    float x, float y, float width, float height, float alpha) {
+    if (ImGui::GetCurrentContext() == nullptr || !g_frame_active ||
+        g_texture == 0 || !std::isfinite(x) || !std::isfinite(y) ||
+        !std::isfinite(width) || !std::isfinite(height) ||
+        !std::isfinite(alpha) || width <= 0.0f || height <= 0.0f ||
+        alpha < 0.0f || alpha > 1.0f) {
+        return false;
+    }
+    ImGui::GetWindowDrawList()->AddImage(
+        reinterpret_cast<ImTextureID>(static_cast<intptr_t>(g_texture)),
         ImVec2(x, y), ImVec2(x + width, y + height),
         ImVec2(0, 0), ImVec2(1, 1),
         ImGui::ColorConvertFloat4ToU32(ImVec4(1, 1, 1, alpha)));

@@ -46,6 +46,9 @@ static mut IL2CPP_METHOD_GET_NAME: Option<unsafe extern "C" fn(*mut std::ffi::c_
 static mut IL2CPP_CLASS_GET_NAME: Option<unsafe extern "C" fn(*mut std::ffi::c_void) -> *const i8> = None;
 static mut IL2CPP_CLASS_GET_NESTED_TYPES: Option<unsafe extern "C" fn(*mut std::ffi::c_void, *mut *mut std::ffi::c_void) -> *mut std::ffi::c_void> = None;
 static mut IL2CPP_OBJECT_NEW: Option<unsafe extern "C" fn(*mut std::ffi::c_void) -> *mut std::ffi::c_void> = None;
+static mut IL2CPP_FIELD_GET_VALUE: Option<unsafe extern "C" fn(*mut std::ffi::c_void, *mut std::ffi::c_void, *mut std::ffi::c_void)> = None;
+static mut IL2CPP_FIELD_SET_VALUE: Option<unsafe extern "C" fn(*mut std::ffi::c_void, *mut std::ffi::c_void, *mut std::ffi::c_void)> = None;
+static mut IL2CPP_ARRAY_LENGTH: Option<unsafe extern "C" fn(*mut std::ffi::c_void) -> u32> = None;
 
 fn get_export_function(lib: &str, name: &str) -> Option<*mut std::ffi::c_void> {
     unsafe {
@@ -131,6 +134,12 @@ pub fn attach(libname: &str) -> Result<(), i32> {
             .map(|f| std::mem::transmute(f));
         IL2CPP_OBJECT_NEW = get_export_function(libname, "il2cpp_object_new")
             .map(|f| std::mem::transmute(f));
+        IL2CPP_FIELD_GET_VALUE = get_export_function(libname, "il2cpp_field_get_value")
+            .map(|f| std::mem::transmute(f));
+        IL2CPP_FIELD_SET_VALUE = get_export_function(libname, "il2cpp_field_set_value")
+            .map(|f| std::mem::transmute(f));
+        IL2CPP_ARRAY_LENGTH = get_export_function(libname, "il2cpp_array_length")
+            .map(|f| std::mem::transmute(f));
 
         if (*std::ptr::addr_of!(IL2CPP_DOMAIN_GET)).is_none()
             || (*std::ptr::addr_of!(IL2CPP_CLASS_FROM_NAME)).is_none()
@@ -158,7 +167,7 @@ pub fn get_image(image_name: &str) -> Option<*mut std::ffi::c_void> {
             let img = get_image_fn(assembly) as *mut std::ffi::c_void;
             let name_ptr = get_name(img);
             if !name_ptr.is_null() {
-                let name = CStr::from_ptr(name_ptr as *const u8).to_str().ok()?;
+                let name = CStr::from_ptr(name_ptr as *const std::ffi::c_char).to_str().ok()?;
                 if name == image_name {
                     return Some(img);
                 }
@@ -203,7 +212,7 @@ pub fn get_class(image_name: &str, namespace: &str, class_name: &str) -> Option<
                 
                 let name_ptr = get_name(nested);
                 if !name_ptr.is_null() {
-                    let name = CStr::from_ptr(name_ptr as *const u8);
+                    let name = CStr::from_ptr(name_ptr as *const std::ffi::c_char);
                     if name.to_bytes() == target_name.as_bytes() {
                         klass = nested;
                         break;
@@ -293,6 +302,79 @@ pub fn is_assemblies_loaded() -> bool {
                 let assemblies = get_assemblies(domain, &mut size);
                 return size != 0 && !assemblies.is_null();
             }
+        }
+
+        pub unsafe fn get_field_value<T: Copy>(
+            object: *mut std::ffi::c_void,
+            image_name: &str,
+            namespace: &str,
+            class_name: &str,
+            field_name: &str,
+        ) -> Option<T> {
+            let klass = get_class(image_name, namespace, class_name)?;
+            let get_field = IL2CPP_CLASS_GET_FIELD_FROM_NAME?;
+            let field_cstr = CString::new(field_name).ok()?;
+            let field = get_field(klass, field_cstr.as_ptr() as *const i8);
+            if field.is_null() { return None; }
+            let mut value = std::mem::MaybeUninit::<T>::zeroed();
+            IL2CPP_FIELD_GET_VALUE?(field, object, value.as_mut_ptr().cast());
+            Some(value.assume_init())
+        }
+
+        pub unsafe fn set_field_value<T: Copy>(
+            object: *mut std::ffi::c_void,
+            image_name: &str,
+            namespace: &str,
+            class_name: &str,
+            field_name: &str,
+            value: T,
+        ) -> bool {
+            let Some(klass) = get_class(image_name, namespace, class_name) else { return false };
+            let Some(get_field) = IL2CPP_CLASS_GET_FIELD_FROM_NAME else { return false };
+            let Ok(field_cstr) = CString::new(field_name) else { return false };
+            let field = get_field(klass, field_cstr.as_ptr() as *const i8);
+            if field.is_null() { return false; }
+            let Some(set_value) = IL2CPP_FIELD_SET_VALUE else { return false };
+            set_value(field, object, (&value as *const T).cast_mut().cast());
+            true
+        }
+
+        pub unsafe fn get_static_field_value<T: Copy>(
+            image_name: &str,
+            namespace: &str,
+            class_name: &str,
+            field_name: &str,
+        ) -> Option<T> {
+            let klass = get_class(image_name, namespace, class_name)?;
+            let get_field = IL2CPP_CLASS_GET_FIELD_FROM_NAME?;
+            let field_cstr = CString::new(field_name).ok()?;
+            let field = get_field(klass, field_cstr.as_ptr() as *const i8);
+            if field.is_null() { return None; }
+            let mut value = std::mem::MaybeUninit::<T>::zeroed();
+            IL2CPP_FIELD_STATIC_GET_VALUE?(field, value.as_mut_ptr().cast());
+            Some(value.assume_init())
+        }
+
+        pub unsafe fn set_static_field_value<T: Copy>(
+            image_name: &str,
+            namespace: &str,
+            class_name: &str,
+            field_name: &str,
+            value: T,
+        ) -> bool {
+            let Some(klass) = get_class(image_name, namespace, class_name) else { return false };
+            let Some(get_field) = IL2CPP_CLASS_GET_FIELD_FROM_NAME else { return false };
+            let Ok(field_cstr) = CString::new(field_name) else { return false };
+            let field = get_field(klass, field_cstr.as_ptr() as *const i8);
+            if field.is_null() { return false; }
+            let Some(set_value) = IL2CPP_FIELD_STATIC_SET_VALUE else { return false };
+            set_value(field, (&value as *const T).cast_mut().cast());
+            true
+        }
+
+        pub unsafe fn il2cpp_array_length(array: *mut std::ffi::c_void) -> Option<usize> {
+            if array.is_null() { return None; }
+            Some(IL2CPP_ARRAY_LENGTH?(array) as usize)
         }
         false
     }

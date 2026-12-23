@@ -230,6 +230,50 @@ impl<'frame> Ui<'frame> {
         Ok(())
     }
 
+    pub fn set_texture_rgba(
+        &mut self,
+        pixels: &[u8],
+        width: i32,
+        height: i32,
+    ) -> Result<(), UiError> {
+        self.ensure_active()?;
+        if width <= 0 || height <= 0 {
+            return Err(UiError::InvalidArgument);
+        }
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|count| count.checked_mul(4))
+            .ok_or(UiError::InvalidArgument)?;
+        if pixels.len() != expected {
+            return Err(UiError::InvalidArgument);
+        }
+        if !unsafe { ffi::ImGui_SetTextureRGBA(pixels.as_ptr(), pixels.len(), width, height) } {
+            return Err(UiError::NativeFailure);
+        }
+        Ok(())
+    }
+
+    pub fn draw_texture_at(
+        &mut self,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        alpha: f32,
+    ) -> Result<(), UiError> {
+        self.ensure_active()?;
+        if ![x, y, width, height, alpha].iter().all(|value| value.is_finite())
+            || width <= 0.0
+            || height <= 0.0
+            || !(0.0..=1.0).contains(&alpha) {
+            return Err(UiError::InvalidArgument);
+        }
+        if !unsafe { ffi::ImGui_DrawTextureAt(x, y, width, height, alpha) } {
+            return Err(UiError::NativeFailure);
+        }
+        Ok(())
+    }
+
     pub(crate) fn style_color(&mut self, index: i32) -> Result<[f32; 4], UiError> {
         self.ensure_active()?;
         let mut color = [0.0; 4];

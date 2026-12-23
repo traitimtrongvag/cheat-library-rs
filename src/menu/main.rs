@@ -105,6 +105,28 @@ impl Default for MenuState {
     }
 }
 
+impl MenuState {
+    fn apply_config(config: crate::config::MenuConfig) {
+        MENU_STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            state.volume_shortcut = config.volume_shortcut;
+            state.hide_icon = config.hide_icon;
+            state.examples.copy_from_slice(&config.examples);
+            state.profile_saved = config.examples.iter().any(|enabled| *enabled)
+                || config.hide_icon
+                || !config.volume_shortcut;
+        });
+    }
+
+    fn to_config(&self) -> crate::config::MenuConfig {
+        crate::config::MenuConfig {
+            volume_shortcut: self.volume_shortcut,
+            hide_icon: self.hide_icon,
+            examples: self.examples,
+        }
+    }
+}
+
 thread_local! {
     static MENU_STATE: RefCell<MenuState> = RefCell::new(MenuState::default());
 }
@@ -116,13 +138,24 @@ pub(crate) fn render(
     _scale: f32,
     icon_font: FontId,
 ) -> Result<Option<TouchRect>, UiError> {
+    thread_local! {
+        static CONFIG_LOADED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if !CONFIG_LOADED.with(|loaded| loaded.replace(true)) {
+        match crate::config::load_menu_config() {
+            Ok(config) => MenuState::apply_config(config),
+            Err(error) => log::warn!("Unable to load menu config: {error}"),
+        }
+    }
     let delta_time = ui.delta_time()?.clamp(0.0, 0.1);
     MENU_STATE.with(|state| {
         let mut state = state.borrow_mut();
-        match crate::helper::media_volume_change() {
-            Some(crate::helper::VolumeChange::Up) if !state.menu_open => open_menu(&mut state),
-            Some(crate::helper::VolumeChange::Down) if state.menu_open => close_menu(&mut state),
-            _ => {}
+        if state.volume_shortcut {
+            match crate::helper::media_volume_change() {
+                Some(crate::helper::VolumeChange::Up) if !state.menu_open => open_menu(&mut state),
+                Some(crate::helper::VolumeChange::Down) if state.menu_open => close_menu(&mut state),
+                _ => {}
+            }
         }
         advance_animation(&mut state, delta_time);
         if state.menu_open || state.menu_closing || state.animation_progress > 0.0 {
@@ -451,8 +484,13 @@ fn draw_settings(
     })?;
     let button_width = (menu_width - 60.0).max(120.0);
     if ui.button_size("Save Menu", button_width, 0.0)? {
-        state.profile_saved = true;
-        state.show_save_success = true;
+        match crate::config::save_menu_config(&state.to_config()) {
+            Ok(()) => {
+                state.profile_saved = true;
+                state.show_save_success = true;
+            }
+            Err(error) => log::warn!("Unable to save menu config: {error}"),
+        }
     }
     ui.with_disabled(!state.profile_saved, |ui| {
         if ui.button_size("Delete Menu", button_width, 0.0)? {
@@ -496,9 +534,17 @@ fn draw_settings_popups(
             let total_width = 264.0;
             ui.set_cursor_position((window_width - total_width) * 0.5, local_y)?;
             if ui.button_size("Yes", 120.0, 0.0)? {
-                state.profile_saved = false;
-                state.show_delete_confirm = false;
-                state.show_delete_success = true;
+                match crate::config::delete_menu_config() {
+                    Ok(()) => {
+                        state.profile_saved = false;
+                        state.examples = [false; 10];
+                        state.volume_shortcut = true;
+                        state.hide_icon = false;
+                        state.show_delete_confirm = false;
+                        state.show_delete_success = true;
+                    }
+                    Err(error) => log::warn!("Unable to delete menu config: {error}"),
+                }
                 ui.close_current_popup()?;
             }
             ui.same_line()?;

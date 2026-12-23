@@ -2,6 +2,7 @@
 
 mod and64inlinehook;
 mod c_api;
+mod config;
 mod hooks;
 pub mod imgui_api;
 mod includes;
@@ -28,6 +29,12 @@ pub extern "system" fn JNI_OnLoad(
     if let Err(error) = unsafe { helper::initialize(_vm) } {
         log::warn!("Media-volume controls are unavailable: {error}");
     }
+    if let Err(error) = unsafe { config::initialize(_vm) } {
+        log::warn!("Menu config persistence is unavailable: {error}");
+    }
+    if let Ok(vm) = unsafe { jni::JavaVM::from_raw(_vm) } {
+        crate::includes::init_jvm(&vm);
+    }
     if !hooks::initialize_async() {
         return jni::sys::JNI_ERR;
     }
@@ -36,6 +43,7 @@ pub extern "system" fn JNI_OnLoad(
 }
 
 pub use and64inlinehook::*;
+pub use config::MenuConfig;
 pub use imgui_api::*;
 pub use includes::*;
 pub use remap::*;

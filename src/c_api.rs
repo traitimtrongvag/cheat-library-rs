@@ -56,6 +56,99 @@ pub extern "C" fn cheat_library_rs_version() -> *const c_char {
 }
 
 #[no_mangle]
+pub extern "C" fn cheat_library_rs_save_menu_config(volume_shortcut: bool, hide_icon: bool) -> i32 {
+    let config = crate::config::MenuConfig {
+        volume_shortcut,
+        hide_icon,
+        examples: [false; 10],
+    };
+    match crate::config::save_menu_config(&config) {
+        Ok(()) => STATUS_OK,
+        Err(error) => {
+            log::warn!("Unable to save menu config through C ABI: {error}");
+            ERROR_OPERATION_FAILED
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn cheat_library_rs_load_menu_config(
+    volume_shortcut: *mut bool,
+    hide_icon: *mut bool,
+) -> i32 {
+    if volume_shortcut.is_null() || hide_icon.is_null() {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    match crate::config::load_menu_config() {
+        Ok(config) => unsafe {
+            *volume_shortcut = config.volume_shortcut;
+            *hide_icon = config.hide_icon;
+            STATUS_OK
+        },
+        Err(error) => {
+            log::warn!("Unable to load menu config through C ABI: {error}");
+            ERROR_OPERATION_FAILED
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn cheat_library_rs_delete_menu_config() -> i32 {
+    match crate::config::delete_menu_config() {
+        Ok(()) => STATUS_OK,
+        Err(error) => {
+            log::warn!("Unable to delete menu config through C ABI: {error}");
+            ERROR_OPERATION_FAILED
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn cheat_library_rs_open_url(url: *const c_char) -> i32 {
+    if url.is_null() {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    let url = match unsafe { std::ffi::CStr::from_ptr(url) }.to_str() {
+        Ok(url) => url,
+        Err(_) => return ERROR_INVALID_ARGUMENT,
+    };
+    match crate::includes::open_url(url) {
+        Ok(()) => STATUS_OK,
+        Err(error) => {
+            log::warn!("Unable to open URL through C ABI: {error}");
+            ERROR_OPERATION_FAILED
+        }
+    }
+}
+
+#[cfg(feature = "substrate")]
+#[no_mangle]
+pub extern "C" fn cheat_library_rs_substrate_available() -> i32 {
+    i32::from(crate::includes::substrate::available())
+}
+
+#[cfg(feature = "substrate")]
+#[no_mangle]
+pub unsafe extern "C" fn cheat_library_rs_substrate_hook(
+    target: *mut std::ffi::c_void,
+    replacement: *mut std::ffi::c_void,
+    original: *mut *mut std::ffi::c_void,
+) -> i32 {
+    if target.is_null() || replacement.is_null() || original.is_null() {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    match crate::includes::substrate::hook_function(target, replacement) {
+        Some(function) => {
+            unsafe {
+                *original = function;
+            }
+            STATUS_OK
+        }
+        None => ERROR_OPERATION_FAILED,
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn cheat_library_rs_initialize_imgui_overlay(density: f32) -> i32 {
     if hooks::initialize_render(density) {
         STATUS_OK

@@ -10,5 +10,9 @@ pub use mono_string::{MonoString, utf16_to_utf8, utf16le_to_utf8, utf16be_to_utf
 pub use str_enc::StrEnc;
 pub use file_wrapper::FileWrapper;
 
-pub use jni_stuff::{init_jvm, get_env, get_global_context, get_clipboard, write_clipboard, show_soft_keyboard_input,hide_soft_keyboard_input};
+pub use jni_stuff::{
+    init_jvm, get_env, get_global_context, get_clipboard, write_clipboard,
+    show_soft_keyboard_input, hide_soft_keyboard_input, get_android_package_info,
+    open_url, AndroidPackageInfo,
+};
 pub use tools::*;

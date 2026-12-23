@@ -4,6 +4,13 @@ use std::sync::{OnceLock, Mutex};
 
 static JVM: OnceLock<JavaVM> = OnceLock::new();
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AndroidPackageInfo {
+    pub package_name: String,
+    pub version_name: Option<String>,
+    pub version_code: i64,
+}
+
 pub fn init_jvm(vm: &JavaVM) {
     let _ = JVM.set(unsafe { JavaVM::from_raw(vm.get_java_vm_pointer()).unwrap() });
 }
@@ -230,5 +237,81 @@ pub fn hide_soft_keyboard_input() -> Result<(), String> {
         &[JValue::Object(&null_obj), JValue::Int(0)]
     ).map_err(|e| format!("Failed to hide soft input: {}", e))?;
     
+    Ok(())
+}
+
+pub fn get_android_package_info() -> Result<AndroidPackageInfo, String> {
+    let mut env = get_env().ok_or("Failed to get JNI env")?;
+    let context_global = get_global_context_global(&mut env)
+        .ok_or("Failed to get global context")?;
+    let context = context_global.as_obj();
+    let package_name_obj = env
+        .call_method(context, "getPackageName", "()Ljava/lang/String;", &[])
+        .and_then(|value| value.l())
+        .map_err(|error| error.to_string())?;
+    let package_name: String = env
+        .get_string((&package_name_obj).into())
+        .map_err(|error| error.to_string())?
+        .into();
+
+    let package_manager = env
+        .call_method(context, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])
+        .and_then(|value| value.l())
+        .map_err(|error| error.to_string())?;
+    let package_name_obj = env.new_string(package_name.clone()).map_err(|e| e.to_string())?;
+    let package_info = env
+        .call_method(
+            &package_manager,
+            "getPackageInfo",
+            "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;",
+            &[JValue::Object(&package_name_obj), JValue::Int(0)],
+        )
+        .and_then(|value| value.l())
+        .map_err(|error| error.to_string())?;
+    if package_info.is_null() {
+        return Err("PackageInfo is unavailable".to_owned());
+    }
+
+    let version_name_obj = env
+        .get_field(&package_info, "versionName", "Ljava/lang/String;")
+        .and_then(|value| value.l())
+        .map_err(|error| error.to_string())?;
+    let version_name = if version_name_obj.is_null() {
+        None
+    } else {
+        Some(env.get_string((&version_name_obj).into()).map_err(|e| e.to_string())?.into())
+    };
+    let version_code = env
+        .call_method(&package_info, "getLongVersionCode", "()J", &[])
+        .and_then(|value| value.j())
+        .unwrap_or_else(|_| {
+            env.get_field(&package_info, "versionCode", "I")
+                .and_then(|value| value.i())
+                .unwrap_or(0) as i64
+        });
+
+    Ok(AndroidPackageInfo { package_name, version_name, version_code })
+}
+
+pub fn open_url(url: &str) -> Result<(), String> {
+    let mut env = get_env().ok_or("Failed to get JNI env")?;
+    let context_global = get_global_context_global(&mut env)
+        .ok_or("Failed to get global context")?;
+    let context = context_global.as_obj();
+    let uri_class = env.find_class("android/net/Uri").map_err(|e| e.to_string())?;
+    let url_obj = env.new_string(url).map_err(|e| e.to_string())?;
+    let uri = env
+        .call_static_method(uri_class, "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[JValue::Object(&url_obj)])
+        .and_then(|value| value.l())
+        .map_err(|e| e.to_string())?;
+    let action = env.new_string("android.intent.action.VIEW").map_err(|e| e.to_string())?;
+    let intent_class = env.find_class("android/content/Intent").map_err(|e| e.to_string())?;
+    let intent = env.new_object(
+        intent_class,
+        "(Ljava/lang/String;Landroid/net/Uri;)V",
+        &[JValue::Object(&action), JValue::Object(&uri)],
+    ).map_err(|e| e.to_string())?;
+    env.call_method(context, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)])
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
