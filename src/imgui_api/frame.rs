@@ -2,6 +2,7 @@ use super::{context, ffi, ui::Ui, UiError};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static FRAME_ACTIVE: AtomicBool = AtomicBool::new(false);
+static TEXT_INPUT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ImGuiFrameError {
@@ -31,6 +32,12 @@ pub(crate) fn is_frame_active() -> bool {
 
 pub(crate) fn reset_frame_state() {
     FRAME_ACTIVE.store(false, Ordering::Relaxed);
+    TEXT_INPUT_REQUESTED.store(false, Ordering::Release);
+    super::platform::android::clear_committed_text();
+}
+
+pub fn wants_text_input() -> bool {
+    TEXT_INPUT_REQUESTED.load(Ordering::Acquire)
 }
 
 #[deprecated(note = "use Context::frame for an owned, frame-scoped UI")]
@@ -61,6 +68,9 @@ fn begin_frame(width: i32, height: i32) -> Result<(), ImGuiFrameError> {
     }
     if !unsafe { ffi::ImGui_AndroidNewFrame(width, height) } {
         return Err(ImGuiFrameError::PlatformNotReady);
+    }
+    if let Err(error) = super::platform::android::drain_committed_text() {
+        log::warn!("Unable to deliver committed Android text to ImGui: {error}");
     }
     if !unsafe { ffi::ImGui_NewFrame() } {
         return Err(ImGuiFrameError::FrameNotReady);
@@ -95,11 +105,16 @@ fn render_frame() -> Result<(), ImGuiFrameError> {
     if !unsafe { ffi::ImGui_Render() } {
         return Err(ImGuiFrameError::RenderFailed);
     }
+    publish_text_input_request();
     FRAME_ACTIVE.store(false, Ordering::Relaxed);
     if !unsafe { ffi::ImGui_RenderDrawData() } {
         return Err(ImGuiFrameError::RenderFailed);
     }
     Ok(())
+}
+
+fn publish_text_input_request() {
+    TEXT_INPUT_REQUESTED.store(unsafe { ffi::ImGui_WantsTextInput() }, Ordering::Release);
 }
 
 struct FrameGuard {

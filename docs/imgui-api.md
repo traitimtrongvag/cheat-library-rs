@@ -48,6 +48,14 @@ integration outside the reusable widget API.
 - Initialize, begin/render frames, and handle ImGui state only on the graphics
   thread while the matching graphics context is current. Do not share
   context-owned pointers across threads.
+- `Ui::wants_text_input()` exposes Dear ImGui's current text-input request.
+  The most recently rendered frame's request is also cached for host polling
+  via `cheat_library_rs_wants_text_input()`. Android hosts manage the IME on
+  their UI thread using their focused View; the library does not infer a View
+  from an application Context or toggle the keyboard from the render thread.
+  The NDK adapter forwards keys, not Unicode text. Hosts can queue committed
+  IME text with `platform::android::queue_committed_text`; composing text and
+  IME edit commands are not bridged.
 - If a future API passes an `ANativeWindow`, specify whether the wrapper
   borrows or retains it; retained Android native windows require balanced
   acquire/release ownership.

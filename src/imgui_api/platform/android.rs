@@ -1,8 +1,12 @@
 use super::super::{context, ffi};
-use std::ffi::c_void;
+use std::ffi::{c_void, CString};
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::Mutex;
+
+const MAX_PENDING_COMMITTED_TEXT_BYTES: usize = 64 * 1024;
+static PENDING_COMMITTED_TEXT: Mutex<String> = Mutex::new(String::new());
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AndroidInputError {
@@ -14,6 +18,8 @@ pub enum AndroidInputError {
     InvalidCoordinates,
     InvalidTouchEvent,
     ActivePointerMissing,
+    InvalidText,
+    TextQueueFull,
 }
 
 impl std::fmt::Display for AndroidInputError {
@@ -120,6 +126,67 @@ pub fn handle_input_event(event: AndroidInputEvent<'_>) -> Result<bool, AndroidI
     }
     let result = unsafe { ffi::ImGui_AndroidHandleInputEvent(event.raw.as_ptr()) };
     decode_backend_result(result)
+}
+
+/// Queues UTF-8 text committed by the host IME for delivery before the next
+/// ImGui frame. Requires an active context but may be called from a non-render
+/// thread. NDK key events should still be forwarded separately with
+/// [`handle_input_event`].
+pub fn queue_committed_text(text: &str) -> Result<(), AndroidInputError> {
+    if !context::is_active() {
+        return Err(AndroidInputError::ContextUnavailable);
+    }
+    if text.contains('\0') {
+        return Err(AndroidInputError::InvalidText);
+    }
+    if text.is_empty() {
+        return Ok(());
+    }
+
+    let mut pending = PENDING_COMMITTED_TEXT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !context::is_active() {
+        return Err(AndroidInputError::ContextUnavailable);
+    }
+    if pending.len().saturating_add(text.len()) > MAX_PENDING_COMMITTED_TEXT_BYTES {
+        return Err(AndroidInputError::TextQueueFull);
+    }
+    pending.push_str(text);
+    Ok(())
+}
+
+pub(crate) fn clear_committed_text() {
+    PENDING_COMMITTED_TEXT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+}
+
+pub(crate) fn queue_committed_text_utf16(text: &[u16]) -> Result<(), AndroidInputError> {
+    let text = String::from_utf16(text).map_err(|_| AndroidInputError::InvalidText)?;
+    queue_committed_text(&text)
+}
+
+pub(crate) fn drain_committed_text() -> Result<(), AndroidInputError> {
+    if let Some(error) =
+        input_state_error(context::is_active(), super::super::frame::is_frame_active())
+    {
+        return Err(error);
+    }
+
+    let mut pending = PENDING_COMMITTED_TEXT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let c_text = CString::new(pending.as_str()).map_err(|_| AndroidInputError::InvalidText)?;
+    if !unsafe { ffi::ImGui_AndroidQueueCommittedText(c_text.as_ptr()) } {
+        return Err(AndroidInputError::NativeFailure);
+    }
+    pending.clear();
+    Ok(())
 }
 
 pub(crate) fn process_touch_event(

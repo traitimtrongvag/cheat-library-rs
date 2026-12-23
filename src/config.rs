@@ -23,6 +23,21 @@ impl Default for MenuConfig {
 
 static JVM: OnceLock<JavaVM> = OnceLock::new();
 
+#[derive(Debug)]
+struct ConfigJniError(String);
+
+impl From<jni::errors::Error> for ConfigJniError {
+    fn from(error: jni::errors::Error) -> Self {
+        Self(error.to_string())
+    }
+}
+
+impl std::fmt::Display for ConfigJniError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
 pub(crate) unsafe fn initialize(vm: *mut jni::sys::JavaVM) -> Result<(), String> {
     if vm.is_null() {
         return Err("JNI_OnLoad supplied a null JavaVM".to_owned());
@@ -45,12 +60,28 @@ fn with_env<T>(action: impl FnOnce(&mut JNIEnv<'_>) -> Result<T, String>) -> Res
         .get()
         .ok_or_else(|| "Android JavaVM is not initialized".to_owned())?;
     match vm.get_env() {
-        Ok(mut env) => action(&mut env),
+        Ok(mut env) => with_local_frame(&mut env, action),
         Err(_) => {
             let mut guard = vm
                 .attach_current_thread()
                 .map_err(|error| format!("could not attach thread to JNI: {error}"))?;
-            action(&mut guard)
+            with_local_frame(&mut guard, action)
+        }
+    }
+}
+
+fn with_local_frame<T>(
+    env: &mut JNIEnv<'_>,
+    action: impl FnOnce(&mut JNIEnv<'_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let result = env.with_local_frame(64, |env| action(env).map_err(ConfigJniError));
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            Err(error.to_string())
         }
     }
 }

@@ -86,3 +86,35 @@ and drained on the render thread before the next ImGui frame.
 For Java/Kotlin input, the app-side adapter should preserve ordinary application
 dispatch when the result is `TOUCH_PASSTHROUGH`. No Java package names or app
 classes are required by this library's C ABI.
+
+## Soft-keyboard visibility
+
+Poll `cheat_library_rs_wants_text_input()` from the Android UI thread. It
+reports the most recently rendered ImGui frame's text-input request; use the
+host's focused View with `InputMethodManager` to show or hide the keyboard.
+Retry when the View has not gained focus or a visibility request is rejected.
+The native library intentionally does not try to find a View or operate the
+IME from its render thread.
+
+## Forwarding committed IME text
+
+The NDK backend forwards keycodes and modifiers, but does not infer Unicode
+from Android keycodes. A host with a Java/Kotlin `InputConnection` should pass
+committed text to the C ABI bridge. It accepts UTF-16 code units, may be called
+from the UI thread, and queues delivery on the ImGui render thread:
+
+```cpp
+const jchar* chars = env->GetStringChars(text, nullptr);
+if (chars == nullptr) {
+    return CHEAT_LIBRARY_RS_ERROR_OPERATION_FAILED;
+}
+const jsize length = env->GetStringLength(text);
+int32_t result = cheat_library_rs_queue_committed_text_utf16(
+    reinterpret_cast<const uint16_t*>(chars), static_cast<size_t>(length));
+env->ReleaseStringChars(text, chars);
+```
+
+The host remains responsible for creating the IME/input connection. Only
+committed text is supported; composing text, selection replacement, and IME
+delete commands are not bridged. The pending queue is bounded to 64 KiB of
+UTF-8 text, and queueing requires an active ImGui context.

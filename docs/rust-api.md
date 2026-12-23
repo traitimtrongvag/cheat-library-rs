@@ -40,6 +40,13 @@ input and releases it on up, cancel, or invalid active-pointer data.
 `AndroidInputEvent` and `handle_input_event` forward borrowed NDK keyboard,
 mouse, and stylus events to the backend. They are not a touch-acquisition
 mechanism; use `TouchEvent` or the public C ABI for touch.
+NDK key events provide keycodes and modifiers, not committed Unicode text.
+Use `platform::android::queue_committed_text(&str)` from a Rust host's IME
+callback; Android Java hosts can forward UTF-16 commits through the C ABI
+bridge. Queueing requires an active context; text is delivered before the next
+frame. Hosts can read the cached text-input request with
+`imgui_api::wants_text_input()` and should manage the IME on the UI thread using
+their focused Android View.
 
 The older global lifecycle and manually balanced functions remain for
 compatibility and are deprecated. Prefer an owned `Context`; do not mix the

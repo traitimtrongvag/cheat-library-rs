@@ -123,6 +123,12 @@ impl<'frame> Ui<'frame> {
         Ok(unsafe { ffi::ImGui_IsItemActive() })
     }
 
+    /// Returns whether Dear ImGui currently requests text input from the platform.
+    pub fn wants_text_input(&mut self) -> Result<bool, UiError> {
+        self.ensure_active()?;
+        Ok(unsafe { ffi::ImGui_WantsTextInput() })
+    }
+
     pub(crate) fn mouse_dragging(&mut self, button: i32) -> Result<bool, UiError> {
         self.ensure_active()?;
         if !(0..3).contains(&button) {
