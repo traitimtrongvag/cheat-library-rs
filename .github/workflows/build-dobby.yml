@@ -1,0 +1,91 @@
+name: Build Dobby Android static libraries
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/build-dobby.yml"
+      - "src/includes/dobby/**"
+  push:
+    branches:
+      - main
+      - refactor/core-overhaul
+    paths:
+      - ".github/workflows/build-dobby.yml"
+      - "src/includes/dobby/**"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: armeabi-v7a
+            api_level: 19
+            expected_machine: ARM
+          - abi: x86
+            api_level: 19
+            expected_machine: "Intel 80386"
+          - abi: x86_64
+            api_level: 21
+            expected_machine: "Advanced Micro Devices X86-64"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout pinned Dobby source
+        uses: actions/checkout@v4
+        with:
+          repository: jmpews/Dobby
+          ref: b0176de574104726bb68dff3b77ee666300fc338
+          path: _deps/Dobby
+          persist-credentials: false
+
+      - name: Set up Android NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r25c
+          add-to-path: false
+
+      - name: Build Dobby static archive
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          source_dir="$GITHUB_WORKSPACE/_deps/Dobby"
+          build_dir="$RUNNER_TEMP/dobby-${{ matrix.abi }}"
+          output_dir="$GITHUB_WORKSPACE/src/includes/dobby/libraries/${{ matrix.abi }}"
+          export SOURCE_DATE_EPOCH="$(git -C "$source_dir" show -s --format=%ct HEAD)"
+
+          cmake -S "$source_dir" -B "$build_dir" \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI="${{ matrix.abi }}" \
+            -DANDROID_PLATFORM="android-${{ matrix.api_level }}" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DDOBBY_DEBUG=OFF \
+            -DDOBBY_BUILD_EXAMPLE=OFF \
+            -DDOBBY_BUILD_TEST=OFF
+          cmake --build "$build_dir" --target dobby_static --parallel 2
+
+          archive="$build_dir/libdobby.a"
+          test -s "$archive"
+          llvm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          machine="$("$llvm/llvm-readelf" -h "$archive" | awk -F ':[[:space:]]*' '/Machine:/ { print $2 }' | sort -u)"
+          test "$machine" = "${{ matrix.expected_machine }}"
+          "$llvm/llvm-nm" -g --defined-only "$archive" | grep ' DobbyHook$' >/dev/null
+
+          mkdir -p "$output_dir"
+          install -m 0644 "$archive" "$output_dir/libdobby.a"
+
+          "$llvm/llvm-ar" t "$output_dir/libdobby.a" >/dev/null
+
+      - name: Upload static archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: libdobby-${{ matrix.abi }}
+          path: src/includes/dobby/libraries/${{ matrix.abi }}/libdobby.a
+          if-no-files-found: error
