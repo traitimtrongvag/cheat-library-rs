@@ -209,12 +209,18 @@ fn ensure_hooks_installed() -> Result<(), String> {
 
 pub(crate) fn initialize() -> bool {
     let epoch = INITIALIZATION_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
-    initialize_for_epoch(epoch)
+    initialize_for_epoch(epoch, false)
 }
 
-fn initialize_for_epoch(epoch: u64) -> bool {
+fn initialize_for_epoch(epoch: u64, wait_for_il2cpp: bool) -> bool {
     if INITIALIZATION_EPOCH.load(Ordering::Acquire) != epoch {
         return false;
+    }
+    if wait_for_il2cpp {
+        match crate::includes::il2cpp_sdk::wait_for_il2cpp_default() {
+            Ok(()) => log::info!("[init] IL2CPP runtime attached"),
+            Err(error) => log::error!("[init] IL2CPP runtime unavailable: {error}"),
+        }
     }
     if let Err(error) = ensure_hooks_installed() {
         log::error!("[coord] Hook installation failed: {error}");
@@ -351,7 +357,7 @@ pub(crate) fn initialize_async() -> bool {
     match thread::Builder::new()
         .name("integration-init".into())
         .spawn(move || {
-            if !initialize_for_epoch(epoch) {
+            if !initialize_for_epoch(epoch, true) {
                 log::error!("[init] asynchronous native initialization failed or was cancelled");
             }
             INITIALIZATION_PENDING.store(false, Ordering::Release);
