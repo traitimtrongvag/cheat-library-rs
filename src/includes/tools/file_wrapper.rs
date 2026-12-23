@@ -12,37 +12,45 @@ pub struct FileWrapper {
 
 impl FileWrapper {
     pub fn new(env: &mut JNIEnv, context: JObject, relative_path: &str) -> Result<Self, String> {
-        
-        let files_dir_result = env.call_method(
-            context,
-            "getFilesDir",
-            "()Ljava/io/File;",
-            &[]
-        ).map_err(|e| format!("Failed to call getFilesDir: {}", e))?;
-        
-        let file_object = files_dir_result.l()
-            .map_err(|e| format!("Failed to convert to object: {}", e))?;
-        
-        let path_result = env.call_method(
-            file_object,
-            "getAbsolutePath",
-            "()Ljava/lang/String;",
-            &[]
-        ).map_err(|e| format!("Failed to call getAbsolutePath: {}", e))?;
-        
-        let jpath = path_result.l()
-            .map_err(|e| format!("Failed to convert to object: {}", e))?;
-        
-        let base_path: String = env.get_string((&jpath).into())
-            .map_err(|e| format!("Failed to get string: {}", e))?
-            .into();
-        
-        let mut full_path = PathBuf::from(base_path);
-        full_path.push(relative_path);
-        
-        Ok(FileWrapper {
-            path: full_path,
-        })
+        let result = env.with_local_frame(
+            16,
+            |env| -> jni::errors::Result<Result<PathBuf, String>> {
+                let path = (|| {
+                    let files_dir_result = env
+                        .call_method(context, "getFilesDir", "()Ljava/io/File;", &[])
+                        .map_err(|e| format!("Failed to call getFilesDir: {e}"))?;
+                    let file_object = files_dir_result
+                        .l()
+                        .map_err(|e| format!("Failed to convert to object: {e}"))?;
+                    let path_result = env
+                        .call_method(
+                            file_object,
+                            "getAbsolutePath",
+                            "()Ljava/lang/String;",
+                            &[],
+                        )
+                        .map_err(|e| format!("Failed to call getAbsolutePath: {e}"))?;
+                    let jpath = path_result
+                        .l()
+                        .map_err(|e| format!("Failed to convert to object: {e}"))?;
+                    let base_path: String = env
+                        .get_string((&jpath).into())
+                        .map_err(|e| format!("Failed to get string: {e}"))?
+                        .into();
+                    let mut full_path = PathBuf::from(base_path);
+                    full_path.push(relative_path);
+                    Ok(full_path)
+                })();
+                Ok(path)
+            },
+        );
+        if result.is_err() || matches!(&result, Ok(Err(_))) {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+        }
+        let path = result.map_err(|error| error.to_string())??;
+        Ok(FileWrapper { path })
     }
 
     pub fn file_exists(&self) -> bool {

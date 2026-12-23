@@ -24,13 +24,14 @@ pub use font::{
     FontId,
 };
 pub use frame::{
-    imgui_new_frame, imgui_render, try_imgui_new_frame, try_imgui_render, ImGuiFrameError,
+    imgui_new_frame, imgui_render, try_imgui_new_frame, try_imgui_render, wants_text_input,
+    ImGuiFrameError,
 };
 pub use layout::{
     columns, next_column, same_line, same_line_at, separator, set_column_offset, spacing,
     try_columns, try_set_column_offset,
 };
-pub use platform::android::{AndroidInputError, TouchEvent, TouchPoint};
+pub use platform::android::{queue_committed_text, AndroidInputError, TouchEvent, TouchPoint};
 pub use popup::{begin_popup_modal, end_popup, open_popup, try_begin_popup_modal, try_open_popup};
 pub use style::{
     pop_item_width, pop_style_color, pop_style_var, push_item_width, push_style_color,

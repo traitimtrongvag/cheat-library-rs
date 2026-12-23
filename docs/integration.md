@@ -1,12 +1,43 @@
 # Android integration
 
-The library is package-independent: it does not look up an application's
-package or call its classes. `JNI_OnLoad` stores the VM handle used by the
-built-in volume helper, initializes logging, and schedules hook startup. The
-helper uses Android's `ActivityThread`/`AudioManager` APIs only; no custom app
-bridge is needed for menu volume controls. Volume sampling begins on the
-render path and records the first successful value as a baseline, so startup
-alone does not open or close the menu.
+The native overlay startup is package-independent. `JNI_OnLoad` stores the VM
+handle used by the built-in volume helper, initializes logging, and schedules
+hook startup. The helper uses Android's `ActivityThread`/`AudioManager` APIs;
+volume sampling begins on the render path and records the first successful
+value as a baseline, so startup alone does not open or close the menu.
+
+## Android helpers
+
+The Rust API exposes `get_android_package_info()` for the app package and
+version, `get_android_build_info()` for the Android SDK/release and native ABI,
+and `get_media_volume()` for the current media-stream volume. JNI-dependent
+helpers return an error or an empty clipboard result when the VM or application
+context is unavailable. Android 10+ may restrict clipboard reads while the app
+is in the background.
+
+`open_url()` launches an `ACTION_VIEW` intent with `FLAG_ACTIVITY_NEW_TASK`,
+so it can use the application context. Clipboard reads and writes use Android's
+primary-clip APIs. No Android permissions are added by these helpers.
+
+The library does not control the soft keyboard from the render thread.
+`cheat_library_rs_wants_text_input()` returns the request published by the most
+recently rendered ImGui frame. Android hosts should poll it on the UI thread
+and show or hide the IME using the host's actual focused `View` and its window
+token. Retry when the View is not focused or attached, or the IME operation is
+not accepted; an application `Context` alone is not sufficient. Rust hosts can
+read the same cached state through `imgui_api::wants_text_input()`.
+
+The NDK backend forwards key and modifier events; NDK keycodes are not treated
+as Unicode. Hosts should forward NDK events through
+`imgui_api::platform::android::handle_input_event()` on the ImGui thread.
+
+For soft-keyboard text, forward committed text from the host's Android IME via
+`imgui_api::platform::android::queue_committed_text(&str)` or
+`cheat_library_rs_queue_committed_text_utf16()` from a JNI adapter. The queue is
+thread-safe and delivers text before the next ImGui frame. This supports
+committed text only; composing text and IME edit commands are not bridged.
+Hosts must use an input connection and their focused View to manage keyboard
+visibility and text delivery.
 
 ## Render path
 

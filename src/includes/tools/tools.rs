@@ -3,6 +3,12 @@ use std::io::{BufRead, BufReader};
 use jni::JNIEnv;
 use jni::objects::{JObject, JValue};
 
+fn clear_pending_exception(env: &mut JNIEnv<'_>) {
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+    }
+}
+
 const PAGE_SIZE: usize = 4096;
 
 pub fn get_page_protection(addr: *const std::ffi::c_void) -> i32 {
@@ -307,86 +313,90 @@ pub fn string_to_offset(s: &str) -> usize {
 }
 
 pub fn get_android_id(env: &mut JNIEnv, context: JObject) -> Option<String> {
-    let resolver_result = env.call_method(
-        context,
-        "getContentResolver",
-        "()Landroid/content/ContentResolver;",
-        &[]
-    ).ok()?;
-    
-    let resolver = resolver_result.l().ok()?;
-    
-    let settings_secure_class = env.find_class("android/provider/Settings$Secure").ok()?;
-    let android_id_key = env.new_string("android_id").ok()?;
-    
-    let result = env.call_static_method(
-        settings_secure_class,
-        "getString",
-        "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;",
-        &[JValue::Object(&resolver), JValue::Object(&android_id_key.into())]
-    ).ok()?;
-    
-    let jstring = result.l().ok()?;
-    let rust_string: String = env.get_string((&jstring).into()).ok()?.into();
-    Some(rust_string)
+    env.with_local_frame(16, |env| -> jni::errors::Result<Option<String>> {
+        let value = (|| {
+            let resolver_result = env.call_method(
+                context,
+                "getContentResolver",
+                "()Landroid/content/ContentResolver;",
+                &[],
+            ).ok()?;
+            let resolver = resolver_result.l().ok()?;
+            let settings_secure_class =
+                env.find_class("android/provider/Settings$Secure").ok()?;
+            let android_id_key = env.new_string("android_id").ok()?;
+            let result = env.call_static_method(
+                settings_secure_class,
+                "getString",
+                "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(&resolver), JValue::Object(&android_id_key.into())],
+            ).ok()?;
+            let jstring = result.l().ok()?;
+            let rust_string: String = env.get_string((&jstring).into()).ok()?.into();
+            Some(rust_string)
+        })();
+        clear_pending_exception(env);
+        Ok(value)
+    }).ok().flatten()
 }
 
 pub fn get_device_model(env: &mut JNIEnv) -> Option<String> {
-    let build_class = env.find_class("android/os/Build").ok()?;
-    
-    let result = env.get_static_field(
-        build_class,
-        "MODEL",
-        "Ljava/lang/String;"
-    ).ok()?;
-    
-    let jstring = result.l().ok()?;
-    let rust_string: String = env.get_string((&jstring).into()).ok()?.into();
-    Some(rust_string)
+    env.with_local_frame(16, |env| -> jni::errors::Result<Option<String>> {
+        let value = (|| {
+            let build_class = env.find_class("android/os/Build").ok()?;
+            let result = env
+                .get_static_field(build_class, "MODEL", "Ljava/lang/String;")
+                .ok()?;
+            let jstring = result.l().ok()?;
+            let rust_string: String = env.get_string((&jstring).into()).ok()?.into();
+            Some(rust_string)
+        })();
+        clear_pending_exception(env);
+        Ok(value)
+    }).ok().flatten()
 }
 
 pub fn get_device_brand(env: &mut JNIEnv) -> Option<String> {
-    let build_class = env.find_class("android/os/Build").ok()?;
-    
-    let result = env.get_static_field(
-        build_class,
-        "BRAND",
-        "Ljava/lang/String;"
-    ).ok()?;
-    
-    let jstring = result.l().ok()?;
-    let rust_string: String = env.get_string((&jstring).into()).ok()?.into();
-    Some(rust_string)
+    env.with_local_frame(16, |env| -> jni::errors::Result<Option<String>> {
+        let value = (|| {
+            let build_class = env.find_class("android/os/Build").ok()?;
+            let result = env
+                .get_static_field(build_class, "BRAND", "Ljava/lang/String;")
+                .ok()?;
+            let jstring = result.l().ok()?;
+            let rust_string: String = env.get_string((&jstring).into()).ok()?.into();
+            Some(rust_string)
+        })();
+        clear_pending_exception(env);
+        Ok(value)
+    }).ok().flatten()
 }
 
 pub fn get_device_unique_identifier(env: &mut JNIEnv, uuid: &str) -> Option<String> {
-    let uuid_class = env.find_class("java/util/UUID").ok()?;
-    
-    let bytes = uuid.as_bytes();
-    let jbyte_array = env.new_byte_array(bytes.len() as i32).ok()?;
-    env.set_byte_array_region(&jbyte_array, 0, unsafe {
-        std::slice::from_raw_parts(bytes.as_ptr() as *const i8, bytes.len())
-    }).ok()?;
-
-    let uuid_result = env.call_static_method(
-        uuid_class,
-        "nameUUIDFromBytes",
-        "([B)Ljava/util/UUID;",
-        &[JValue::Object(&jbyte_array.into())]
-    ).ok()?;
-    
-    let uuid_obj = uuid_result.l().ok()?;
-
-    let string_result = env.call_method(
-        uuid_obj,
-        "toString",
-        "()Ljava/lang/String;",
-        &[]
-    ).ok()?;
-    
-    let jstring = string_result.l().ok()?;
-    let rust_string: String = env.get_string((&jstring).into()).ok()?.into();
-    Some(rust_string)
+    env.with_local_frame(16, |env| -> jni::errors::Result<Option<String>> {
+        let value = (|| {
+            let uuid_class = env.find_class("java/util/UUID").ok()?;
+            let bytes = uuid.as_bytes();
+            let jbyte_array = env.new_byte_array(bytes.len() as i32).ok()?;
+            env.set_byte_array_region(&jbyte_array, 0, unsafe {
+                std::slice::from_raw_parts(bytes.as_ptr() as *const i8, bytes.len())
+            }).ok()?;
+            let uuid_result = env.call_static_method(
+                uuid_class,
+                "nameUUIDFromBytes",
+                "([B)Ljava/util/UUID;",
+                &[JValue::Object(&jbyte_array.into())],
+            ).ok()?;
+            let uuid_obj = uuid_result.l().ok()?;
+            let string_result = env.call_method(uuid_obj, "toString", "()Ljava/lang/String;", &[])
+                .ok()?;
+            let jstring = string_result.l().ok()?;
+            let rust_string: String = env.get_string((&jstring).into()).ok()?.into();
+            Some(rust_string)
+        })();
+        clear_pending_exception(env);
+        Ok(value)
+    }).ok().flatten()
 }
 
 pub fn calc_md5(s: &str) -> String {

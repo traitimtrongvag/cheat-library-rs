@@ -70,6 +70,14 @@ int32_t cheat_library_rs_render_imgui_overlay(int32_t width, int32_t height);
 int32_t cheat_library_rs_shutdown_imgui_overlay(void);
 
 /*
+ * Returns whether the most recently rendered ImGui frame requests text input.
+ * Android hosts should poll this on the UI thread, then show/hide the IME using
+ * their actual focused View. Retry when the View is not ready or the IME
+ * operation is rejected; this library does not toggle the keyboard itself.
+ */
+int32_t cheat_library_rs_wants_text_input(void);
+
+/*
  * Forward one Android MotionEvent action. `action` uses Android action values
  * (DOWN=0, UP=1, MOVE=2, CANCEL=3, POINTER_DOWN=5, POINTER_UP=6); packed
  * pointer-index bits are ignored. `pointer_id`, x, and y identify the action
@@ -94,6 +102,18 @@ int32_t cheat_library_rs_touch_event(
     float y,
     const CheatLibraryRsTouchPoint *pointers,
     size_t pointer_count);
+
+/*
+ * Queue committed text from an Android IME. Pass UTF-16 code units obtained
+ * from the Java String (for example via GetStringChars); the pointer is read
+ * only during this call. May be called from any thread; text is delivered on
+ * the ImGui render thread before the next frame. Requires an active ImGui
+ * context. Inputs are capped at 64K UTF-16 units and the pending UTF-8 queue
+ * is capped at 64 KiB.
+ */
+int32_t cheat_library_rs_queue_committed_text_utf16(
+    const uint16_t *text,
+    size_t length);
 
 #ifdef __cplusplus
 }

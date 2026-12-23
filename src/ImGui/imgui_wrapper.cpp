@@ -400,6 +400,15 @@ extern "C" int32_t ImGui_AndroidHandleInputEvent(void* input_event) {
     return ImGui_ImplAndroid_HandleInputEvent(static_cast<AInputEvent*>(input_event));
 }
 
+extern "C" bool ImGui_AndroidQueueCommittedText(const char* utf8_text) {
+    if (ImGui::GetCurrentContext() == nullptr || !g_android_initialized ||
+        g_frame_active || utf8_text == nullptr) {
+        return false;
+    }
+    ImGui::GetIO().AddInputCharactersUTF8(utf8_text);
+    return true;
+}
+
 extern "C" bool ImGui_AndroidSetRustTouchInput(bool enabled) {
     if (ImGui::GetCurrentContext() == nullptr || !g_android_initialized ||
         g_frame_active) {
@@ -575,6 +584,12 @@ extern "C" bool ImGui_IsItemHovered() {
 
 extern "C" bool ImGui_IsItemActive() {
     return ImGui::GetCurrentContext() != nullptr && g_frame_active && ImGui::IsItemActive();
+}
+
+extern "C" bool ImGui_WantsTextInput() {
+    return ImGui::GetCurrentContext() != nullptr &&
+        (g_frame_active || g_draw_data_ready) &&
+        ImGui::GetIO().WantTextInput;
 }
 
 extern "C" bool ImGui_IsMouseDragging(int button) {

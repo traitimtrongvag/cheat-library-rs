@@ -9,6 +9,7 @@ pub mod tools;
 #[cfg(feature = "xdl")]
 pub mod xdl;
 
+pub use crate::helper::get_media_volume;
 pub use crate::includes::dobby::*;
 pub use crate::includes::http::{
     HttpClient, HttpClientBuilder, HttpError, HttpMethod, HttpRequestBuilder, HttpResponse,
@@ -22,8 +23,9 @@ pub use crate::includes::tools::base64::{
 };
 pub use crate::includes::tools::file_wrapper::FileWrapper;
 pub use crate::includes::tools::jni_stuff::{
-    get_android_package_info, get_clipboard, get_env, get_global_context, hide_soft_keyboard_input,
-    init_jvm, open_url, show_soft_keyboard_input, write_clipboard, AndroidPackageInfo,
+    get_android_build_info, get_android_package_info, get_clipboard, get_env, get_global_context,
+    hide_soft_keyboard_input, init_jvm, open_url, show_soft_keyboard_input, with_env,
+    write_clipboard, AndroidBuildInfo, AndroidPackageInfo,
 };
 pub use crate::includes::tools::str_enc::StrEnc;
 pub use crate::includes::tools::tools::*;

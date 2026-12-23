@@ -4,6 +4,7 @@ use std::ffi::c_char;
 use std::slice;
 
 const MAX_ACTIVE_POINTERS: usize = 32;
+const MAX_COMMITTED_TEXT_UTF16_UNITS: usize = 64 * 1024;
 
 pub const STATUS_OK: i32 = 0;
 pub const STATUS_TOUCH_CAPTURED: i32 = 1;
@@ -178,6 +179,12 @@ pub extern "C" fn cheat_library_rs_shutdown_imgui_overlay() -> i32 {
     }
 }
 
+/// Returns the most recently published ImGui text-input request.
+#[no_mangle]
+pub extern "C" fn cheat_library_rs_wants_text_input() -> i32 {
+    i32::from(crate::imgui_api::frame::wants_text_input())
+}
+
 /// For Move, `pointers` contains every active pointer. For PointerUp, it
 /// contains every pointer in the MotionEvent, including the lifted pointer.
 ///
@@ -244,6 +251,41 @@ pub unsafe extern "C" fn cheat_library_rs_touch_event(
             })
         }
         AndroidTouchAction::Cancel => dispatch_touch_event(TouchEvent::Cancel),
+    }
+}
+
+/// Queues committed UTF-16 text from an Android IME for the next ImGui frame.
+///
+/// # Safety
+/// If `length` is nonzero, `text` must point to `length` readable UTF-16 code
+/// units for the duration of this call.
+#[no_mangle]
+pub unsafe extern "C" fn cheat_library_rs_queue_committed_text_utf16(
+    text: *const u16,
+    length: usize,
+) -> i32 {
+    if length > MAX_COMMITTED_TEXT_UTF16_UNITS {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    let text = if length == 0 {
+        &[]
+    } else {
+        if text.is_null() {
+            return ERROR_INVALID_ARGUMENT;
+        }
+        unsafe { slice::from_raw_parts(text, length) }
+    };
+    match crate::imgui_api::platform::android::queue_committed_text_utf16(text) {
+        Ok(()) => STATUS_OK,
+        Err(crate::imgui_api::AndroidInputError::InvalidText) => ERROR_INVALID_ARGUMENT,
+        Err(crate::imgui_api::AndroidInputError::TextQueueFull) => {
+            log::warn!("Committed Android text queue is full");
+            ERROR_OPERATION_FAILED
+        }
+        Err(error) => {
+            log::warn!("Unable to queue committed Android text: {error}");
+            ERROR_OPERATION_FAILED
+        }
     }
 }
 
