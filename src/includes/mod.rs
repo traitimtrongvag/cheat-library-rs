@@ -1,4 +1,5 @@
 pub mod dobby;
+pub mod http;
 pub mod il2cpp_sdk;
 pub mod kittymemory;
 pub mod macros;
@@ -9,6 +10,9 @@ pub mod tools;
 pub mod xdl;
 
 pub use crate::includes::dobby::*;
+pub use crate::includes::http::{
+    HttpClient, HttpClientBuilder, HttpError, HttpMethod, HttpRequestBuilder, HttpResponse,
+};
 pub use crate::includes::il2cpp_sdk::*;
 pub use crate::includes::kittymemory::*;
 pub use crate::includes::macros::*;

@@ -5,7 +5,7 @@ mod c_api;
 mod config;
 mod hooks;
 pub mod imgui_api;
-mod includes;
+pub mod includes;
 mod helper;
 mod integration;
 mod menu;
