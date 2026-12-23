@@ -1,4 +1,4 @@
-name: Build Android (aarch64 only)
+name: Build Android libraries
 
 on:
   push:
@@ -12,31 +12,39 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+          - abi: armeabi-v7a
+            target: armv7-linux-androideabi
+          - abi: x86
+            target: i686-linux-android
+          - abi: x86_64
+            target: x86_64-linux-android
     steps:
     - uses: actions/checkout@v4
     - uses: actions-rust-lang/setup-rust-toolchain@v1
       with:
         toolchain: stable
-        target: aarch64-linux-android
+        target: ${{ matrix.target }}
     - uses: nttld/setup-ndk@v1
       id: setup-ndk
       with:
         ndk-version: r25c
         add-to-path: false
-    - name: Build aarch64
+    - name: Build shared library
       run: |
         export ANDROID_NDK_HOME=${{ steps.setup-ndk.outputs.ndk-path }}
         export PATH=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
-        export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang
-        export CC_aarch64_linux_android=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang
-        export AR_aarch64_linux_android=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
+        export AR=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
         export RUSTFLAGS="-A warnings"
-        cargo build --release --target aarch64-linux-android
-    - name: Prepare output
-      run: |
-        mkdir -p .github/output
-        cp target/aarch64-linux-android/release/cheat-library-rs .github/output/cheat-library-rs.aarch64 || true
+        cargo build --release --target ${{ matrix.target }}
+        test -f target/${{ matrix.target }}/release/libcheat_library_rs.so
     - uses: actions/upload-artifact@v4
       with:
-        name: android-binaries
-        path: .github/output/
+        name: libcheat-library-rs-${{ matrix.abi }}
+        path: target/${{ matrix.target }}/release/libcheat_library_rs.so
+        if-no-files-found: error
