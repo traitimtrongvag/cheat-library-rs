@@ -1,0 +1,12 @@
+Cydia Substrate sources in this directory are based on
+PAGalaxyLab/VirtualHook, commit 076fafa9b2ed0af56c93d9b1831967c18c03178c:
+https://github.com/PAGalaxyLab/VirtualHook/tree/076fafa9b2ed0af56c93d9b1831967c18c03178c/VirtualApp/lib/src/main/jni/Substrate
+
+The Substrate implementation is licensed under LGPL-3.0-or-later. See
+COPYING.LESSER and the notices retained in the source files. The hde64
+disassembler is separately BSD-licensed; see HDE64-LICENSE.txt.
+
+Distributors of binaries that statically include this library must meet the
+applicable LGPL-3.0 requirements, including providing the corresponding
+library source and modifications, notices, and the materials needed to
+recombine the application with a modified version of the library.

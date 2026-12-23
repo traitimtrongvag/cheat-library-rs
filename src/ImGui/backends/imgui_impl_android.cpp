@@ -13,6 +13,7 @@
 
 static double                                   g_Time = 0.0;
 static ANativeWindow*                           g_Window;
+static bool                                     g_RustTouchInputMode = false;
 static char                                     g_LogTag[] = "ImGuiExample";
 
 static ImGuiKey ImGui_ImplAndroid_KeyCodeToImGuiKey(int32_t key_code)
@@ -170,8 +171,16 @@ int32_t ImGui_ImplAndroid_HandleInputEvent(AInputEvent* input_event)
         int32_t event_action = AMotionEvent_getAction(input_event);
         int32_t event_pointer_index = (event_action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
         event_action &= AMOTION_EVENT_ACTION_MASK;
+        const int32_t pointer_count = AMotionEvent_getPointerCount(input_event);
+        if (pointer_count <= 0 || event_pointer_index < 0 || event_pointer_index >= pointer_count)
+            return 0;
+        const int32_t tool_type = AMotionEvent_getToolType(input_event, event_pointer_index);
+        // Rust-owned contexts queue normalized touch events through the wrapper.
+        if (g_RustTouchInputMode &&
+            (tool_type == AMOTION_EVENT_TOOL_TYPE_FINGER || tool_type == AMOTION_EVENT_TOOL_TYPE_UNKNOWN))
+            return 0;
 
-        switch (AMotionEvent_getToolType(input_event, event_pointer_index))
+        switch (tool_type)
         {
         case AMOTION_EVENT_TOOL_TYPE_MOUSE:
             io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
@@ -229,6 +238,7 @@ bool ImGui_ImplAndroid_Init(ANativeWindow* window)
 {
     g_Window = window;
     g_Time = 0.0;
+    g_RustTouchInputMode = false;
 
     ImGuiIO& io = ImGui::GetIO();
     io.BackendPlatformName = "imgui_impl_android";
@@ -236,10 +246,16 @@ bool ImGui_ImplAndroid_Init(ANativeWindow* window)
     return true;
 }
 
+void ImGui_ImplAndroid_SetTouchInputMode(bool rust_owned)
+{
+    g_RustTouchInputMode = rust_owned;
+}
+
 void ImGui_ImplAndroid_Shutdown()
 {
     ImGuiIO& io = ImGui::GetIO();
     io.BackendPlatformName = nullptr;
+    g_RustTouchInputMode = false;
 }
 
 void ImGui_ImplAndroid_NewFrame(int width, int height)

@@ -1,197 +1,69 @@
-#![allow(non_snake_case, dead_code)]
+#![allow(non_snake_case, dead_code, deprecated)]
 
+mod assets;
+mod context;
 mod ffi;
+pub mod font;
+pub mod frame;
+pub mod icons;
+pub mod layout;
+pub mod platform;
+pub mod popup;
+pub mod style;
+pub mod table;
+pub mod tabs;
+pub mod theme;
+mod ui;
+pub mod widgets;
+pub mod window;
 
-use self::ffi::*;
-use std::ffi::CString;
-use std::os::raw::{c_char, c_float, c_int};
+pub use context::{setup_imgui, shutdown_imgui, try_setup_imgui, Context, ImGuiInitError};
+pub use font::{
+    add_font_awesome_7_solid, add_font_from_memory, add_noto_mono_font, pop_font, push_font,
+    rebuild_font_atlas, register_default_fonts, set_font_global_scale, try_pop_font, FontError,
+    FontId,
+};
+pub use frame::{
+    imgui_new_frame, imgui_render, try_imgui_new_frame, try_imgui_render, ImGuiFrameError,
+};
+pub use layout::{
+    columns, next_column, same_line, same_line_at, separator, set_column_offset, spacing,
+    try_columns, try_set_column_offset,
+};
+pub use platform::android::{AndroidInputError, TouchEvent, TouchPoint};
+pub use popup::{begin_popup_modal, end_popup, open_popup, try_begin_popup_modal, try_open_popup};
+pub use style::{
+    pop_item_width, pop_style_color, pop_style_var, push_item_width, push_style_color,
+    push_style_var,
+};
+pub use table::{begin_table, end_table, table_next_column, try_begin_table};
+pub use theme::{apply_theme, Theme};
+pub use ui::{Ui, UiError};
+pub use widgets::{
+    button, button_size, checkbox, get_framerate, input_text, slider_float, slider_int, text,
+    try_button, try_button_size, try_checkbox, try_input_text, try_slider_float, try_slider_int,
+    try_text,
+};
+pub use window::{
+    begin_child, begin_window, end_child, end_window, try_begin_child, try_begin_window,
+    WindowCondition, WINDOW_ALWAYS_AUTO_RESIZE, WINDOW_NO_BACKGROUND, WINDOW_NO_MOVE,
+    WINDOW_NO_RESIZE, WINDOW_NO_TITLE_BAR,
+};
 
-pub const WINDOW_NO_TITLE_BAR: i32 = 1 << 0;
-pub const WINDOW_NO_RESIZE: i32 = 1 << 1;
-pub const WINDOW_NO_MOVE: i32 = 1 << 2;
-pub const WINDOW_NO_BACKGROUND: i32 = 1 << 9;
-pub const WINDOW_ALWAYS_AUTO_RESIZE: i32 = 1 << 6;
+pub(crate) fn disable_ini_persistence() -> bool {
+    unsafe { ffi::ImGui_SetIniFilenameEnabled(false) }
+}
 
-pub fn setup_imgui(width: i32, height: i32) {
+pub(crate) fn initialize_logo_texture() -> bool {
+    const WIDTH: i32 = 370;
+    const HEIGHT: i32 = 376;
+    let pixels = include_bytes!("imgui_api/assets/logo.rgba");
     unsafe {
-        ImGui_CreateContext();
-        DrawImGuiStyle_Wrapper();
-        
-        let glsl_version = CString::new("#version 300 es").unwrap();
-        ImGui_InitOpenGL3(glsl_version.as_ptr());
-        
-        log::info!("ImGui setup complete at {}x{}", width, height);
-    }
-}
-
-pub fn imgui_new_frame(width: i32, height: i32) {
-    unsafe {
-        ImGui_OpenGL3NewFrame();
-        ImGui_AndroidNewFrame(width, height);
-        ImGui_NewFrame();
-    }
-}
-
-pub fn imgui_render() {
-    unsafe {
-        ImGui_Render();
-        ImGui_EndFrame();
-        ImGui_RenderDrawData();
-    }
-}
-
-pub fn text(s: &str) {
-    let c_str = CString::new(s).unwrap();
-    unsafe { ImGui_Text(c_str.as_ptr()) }
-}
-
-pub fn button(label: &str) -> bool {
-    let c_str = CString::new(label).unwrap();
-    unsafe { ImGui_Button(c_str.as_ptr(), 0.0, 0.0) }
-}
-
-pub fn button_size(label: &str, width: f32, height: f32) -> bool {
-    let c_str = CString::new(label).unwrap();
-    unsafe { ImGui_Button(c_str.as_ptr(), width, height) }
-}
-
-pub fn checkbox(label: &str, v: &mut bool) -> bool {
-    let c_str = CString::new(label).unwrap();
-    unsafe { ImGui_Checkbox(c_str.as_ptr(), v as *mut bool) }
-}
-
-pub fn slider_int(label: &str, v: &mut i32, min: i32, max: i32) -> bool {
-    let c_str = CString::new(label).unwrap();
-    unsafe { ImGui_SliderInt(c_str.as_ptr(), v as *mut c_int, min, max) }
-}
-
-pub fn slider_float(label: &str, v: &mut f32, min: f32, max: f32) -> bool {
-    let c_str = CString::new(label).unwrap();
-    unsafe { ImGui_SliderFloat(c_str.as_ptr(), v as *mut c_float, min, max) }
-}
-
-pub fn separator() {
-    unsafe { ImGui_Separator() }
-}
-
-pub fn same_line() {
-    unsafe { ImGui_SameLine() }
-}
-
-pub fn spacing() {
-    unsafe { ImGui_Spacing() }
-}
-
-pub fn begin_window(name: &str, p_open: Option<&mut bool>, flags: i32) -> bool {
-    let c_str = CString::new(name).unwrap();
-    unsafe {
-        match p_open {
-            Some(p) => ImGui_Begin(c_str.as_ptr(), p as *mut bool, flags),
-            None => ImGui_Begin(c_str.as_ptr(), std::ptr::null_mut(), flags),
-        }
-    }
-}
-
-pub fn end_window() {
-    unsafe { ImGui_End() }
-}
-
-pub fn begin_child(str_id: &str, width: f32, height: f32, border: bool, flags: i32) -> bool {
-    let c_str = CString::new(str_id).unwrap();
-    unsafe { ImGui_BeginChild(c_str.as_ptr(), width, height, border, flags) }
-}
-
-pub fn end_child() {
-    unsafe { ImGui_EndChild() }
-}
-
-pub fn open_popup(str_id: &str) {
-    let c_str = CString::new(str_id).unwrap();
-    unsafe { ImGui_OpenPopup(c_str.as_ptr()) }
-}
-
-pub fn begin_popup_modal(name: &str, p_open: Option<&mut bool>, flags: i32) -> bool {
-    let c_str = CString::new(name).unwrap();
-    unsafe {
-        match p_open {
-            Some(p) => ImGui_BeginPopupModal(c_str.as_ptr(), p as *mut bool, flags),
-            None => ImGui_BeginPopupModal(c_str.as_ptr(), std::ptr::null_mut(), flags),
-        }
-    }
-}
-
-pub fn end_popup() {
-    unsafe { ImGui_EndPopup() }
-}
-
-pub fn push_style_color(idx: i32, r: f32, g: f32, b: f32, a: f32) {
-    unsafe { ImGui_PushStyleColor(idx, r, g, b, a) }
-}
-
-pub fn pop_style_color(count: i32) {
-    unsafe { ImGui_PopStyleColor(count) }
-}
-
-pub fn push_style_var(idx: i32, val: f32) {
-    unsafe { ImGui_PushStyleVar(idx, val) }
-}
-
-pub fn pop_style_var(count: i32) {
-    unsafe { ImGui_PopStyleVar(count) }
-}
-
-pub fn push_item_width(width: f32) {
-    unsafe { ImGui_PushItemWidth(width) }
-}
-
-pub fn pop_item_width() {
-    unsafe { ImGui_PopItemWidth() }
-}
-
-pub fn input_text(label: &str, buf: &mut [u8], flags: i32) -> bool {
-    let c_str = CString::new(label).unwrap();
-    unsafe {
-        ImGui_InputText(
-            c_str.as_ptr(),
-            buf.as_mut_ptr() as *mut c_char,
-            buf.len(),
-            flags,
+        ffi::ImGui_SetLogoTextureRGBA(
+            pixels.as_ptr(),
+            pixels.len(),
+            WIDTH,
+            HEIGHT,
         )
     }
-}
-
-pub fn columns(count: i32, id: Option<&str>, border: bool) {
-    let c_str = id.map(|s| CString::new(s).unwrap());
-    unsafe {
-        ImGui_Columns(
-            count,
-            c_str.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
-            border,
-        )
-    }
-}
-
-pub fn next_column() {
-    unsafe { ImGui_NextColumn() }
-}
-
-pub fn set_column_offset(column_index: i32, offset: f32) {
-    unsafe { ImGui_SetColumnOffset(column_index, offset) }
-}
-
-pub fn begin_table(str_id: &str, column: i32, flags: i32) -> bool {
-    let c_str = CString::new(str_id).unwrap();
-    unsafe { ImGui_BeginTable(c_str.as_ptr(), column, flags) }
-}
-
-pub fn end_table() {
-    unsafe { ImGui_EndTable() }
-}
-
-pub fn table_next_column() {
-    unsafe { ImGui_TableNextColumn() }
-}
-
-pub fn get_framerate() -> f32 {
-    unsafe { ImGui_GetFramerate() }
 }

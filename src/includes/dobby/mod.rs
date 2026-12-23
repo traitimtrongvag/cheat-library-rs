@@ -28,7 +28,7 @@ pub const RT_FAILED: i32 = -1;
 pub const RT_SUCCESS: i32 = 0;
 pub type RetStatus = i32;
 
-#[link(name = "dobby_rs")]
+#[link(name = "dobby", kind = "static")]
 unsafe extern "C" {
     pub fn DobbyHook(
         address: *mut c_void,
@@ -57,21 +57,3 @@ unsafe extern "C" {
     pub fn dobby_enable_near_branch_trampoline();
     pub fn dobby_disable_near_branch_trampoline();
 }
-/*
-use crate::includes::dobby::*;
-
-fn example_hook() {
-    unsafe {
-        let addr = DobbySymbolResolver(
-            b"/system/lib64/libandroid.so\0".as_ptr() as *const _,
-            b"ANativeWindow_getWidth\0".as_ptr() as *const _,
-        );
-
-        let mut orig: dobby_dummy_func_t = std::ptr::null_mut();
-        DobbyHook(addr, my_hook as dobby_dummy_func_t, &mut orig);
-    }
-}
-
-extern "C" fn my_hook() {
-    println!("Hook called!");
-}*/

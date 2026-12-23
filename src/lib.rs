@@ -1,55 +1,49 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 
-mod imgui_api;
-mod remap;
-mod includes;
 mod and64inlinehook;
+mod c_api;
+mod config;
+mod hooks;
+pub mod imgui_api;
+mod includes;
+mod helper;
+mod integration;
+mod menu;
+mod remap;
 
-use jni::JNIEnv;
-use jni::objects::JClass;
-use jni::sys::jstring;
-use log::LevelFilter;
 use android_logger::Config;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-static IS_INITIALIZED: AtomicBool = AtomicBool::new(false);
+use log::LevelFilter;
+use std::ffi::c_void;
 
 #[no_mangle]
-pub extern "C" fn JNI_OnLoad(_vm: jni::JavaVM, _reserved: *mut std::ffi::c_void) -> jni::sys::jint {
+pub extern "system" fn JNI_OnLoad(
+    _vm: *mut jni::sys::JavaVM,
+    _reserved: *mut c_void,
+) -> jni::sys::jint {
     android_logger::init_once(
         Config::default()
             .with_max_level(LevelFilter::Debug)
-            .with_tag("CheatLib")
+            .with_tag("CheatLib"),
     );
 
-    log::info!("Cheat Library loaded");
+    if let Err(error) = unsafe { helper::initialize(_vm) } {
+        log::warn!("Media-volume controls are unavailable: {error}");
+    }
+    if let Err(error) = unsafe { config::initialize(_vm) } {
+        log::warn!("Menu config persistence is unavailable: {error}");
+    }
+    if let Ok(vm) = unsafe { jni::JavaVM::from_raw(_vm) } {
+        crate::includes::init_jvm(&vm);
+    }
+    if !hooks::initialize_async() {
+        return jni::sys::JNI_ERR;
+    }
+    log::info!("Native library loaded; generic hook startup scheduled");
     jni::sys::JNI_VERSION_1_6
 }
 
-#[no_mangle]
-pub extern "C" fn Java_com_example_CheatLib_initialize(
-    _env: JNIEnv,
-    _class: JClass,
-) {
-    if IS_INITIALIZED.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
-        log::warn!("Library already initialized");
-        return;
-    }
-
-    log::info!("Initializing cheat library");
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn Java_com_example_CheatLib_getVersion(
-    env: JNIEnv,
-    _class: JClass,
-) -> jstring {
-    let version = env.new_string("1.0.0")
-        .expect("Failed to create Java string");
-    version.into_raw()
-}
-
-pub use imgui_api::*;
-pub use remap::*;
-pub use includes::*;
 pub use and64inlinehook::*;
+pub use config::MenuConfig;
+pub use imgui_api::*;
+pub use includes::*;
+pub use remap::*;

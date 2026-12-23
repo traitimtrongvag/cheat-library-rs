@@ -10,3 +10,5 @@ Cargo.lock
 *.a
 *.dylib
 *.dll
+!src/includes/dobby/libraries/
+!src/includes/dobby/libraries/**/*.a

@@ -364,7 +364,7 @@ pub fn get_device_unique_identifier(env: &mut JNIEnv, uuid: &str) -> Option<Stri
     
     let bytes = uuid.as_bytes();
     let jbyte_array = env.new_byte_array(bytes.len() as i32).ok()?;
-    env.set_byte_array_region(&jbyte_array, 0, unsafe {  // THÊM & trước jbyte_array
+    env.set_byte_array_region(&jbyte_array, 0, unsafe {
         std::slice::from_raw_parts(bytes.as_ptr() as *const i8, bytes.len())
     }).ok()?;
 
