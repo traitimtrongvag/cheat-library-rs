@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-use std::ops::{Add, Sub, Mul, Div, AddAssign, SubAssign, MulAssign, DivAssign, Neg};
+use std::ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,29 +47,48 @@ impl VInt3 {
     }
 
     pub fn angle(a: Self, b: Self) -> f32 {
-        let v = (Self::dot(a, b) as f32) / ((Self::magnitude(a) * Self::magnitude(b)) as f32);
-        let v = v.max(-1.0).min(1.0);
-        v.acos()
+        let a = Self::as_f64(a);
+        let b = Self::as_f64(b);
+        let mag_a = Self::length_f64(a);
+        let mag_b = Self::length_f64(b);
+        let denominator = mag_a * mag_b;
+        if denominator == 0.0 || !denominator.is_finite() {
+            return 0.0;
+        }
+        let cosine = ((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / denominator).clamp(-1.0, 1.0);
+        cosine.acos() as f32
     }
 
     pub fn clamp_magnitude(vector: Self, max_length: i32) -> Self {
-        let length = Self::magnitude(vector);
-        if length > max_length {
-            vector * (max_length / length)
+        let maximum = max_length.max(0) as f64;
+        let values = Self::as_f64(vector);
+        let length = Self::length_f64(values);
+        if length == 0.0 || !length.is_finite() {
+            return Self::zero();
+        }
+        if length > maximum {
+            Self::from_f64(values.map(|component| component * (maximum / length)))
         } else {
             vector
         }
     }
 
     pub fn component(a: Self, b: Self) -> i32 {
-        Self::dot(a, b) / Self::magnitude(b)
+        let a = Self::as_f64(a);
+        let b = Self::as_f64(b);
+        let magnitude = Self::length_f64(b);
+        if magnitude == 0.0 {
+            0
+        } else {
+            Self::to_i32((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / magnitude)
+        }
     }
 
     pub fn cross(lhs: Self, rhs: Self) -> Self {
         Self {
-            x: lhs.y * rhs.z - lhs.z * rhs.y,
-            y: lhs.z * rhs.x - lhs.x * rhs.z,
-            z: lhs.x * rhs.y - lhs.y * rhs.x,
+            x: Self::saturate_i128(lhs.y as i128 * rhs.z as i128 - lhs.z as i128 * rhs.y as i128),
+            y: Self::saturate_i128(lhs.z as i128 * rhs.x as i128 - lhs.x as i128 * rhs.z as i128),
+            z: Self::saturate_i128(lhs.x as i128 * rhs.y as i128 - lhs.y as i128 * rhs.x as i128),
         }
     }
 
@@ -78,10 +97,17 @@ impl VInt3 {
     }
 
     pub fn dot(lhs: Self, rhs: Self) -> i32 {
-        lhs.x * rhs.x + lhs.y * rhs.y + lhs.z * rhs.z
+        Self::saturate_i128(
+            lhs.x as i128 * rhs.x as i128
+                + lhs.y as i128 * rhs.y as i128
+                + lhs.z as i128 * rhs.z as i128,
+        )
     }
 
     pub fn from_spherical(rad: i32, theta: f32, phi: f32) -> Self {
+        if !theta.is_finite() || !phi.is_finite() {
+            return Self::zero();
+        }
         Self {
             x: (rad as f32 * theta.sin() * phi.cos()) as i32,
             y: (rad as f32 * theta.sin() * phi.sin()) as i32,
@@ -100,11 +126,18 @@ impl VInt3 {
     }
 
     pub fn lerp_unclamped(a: Self, b: Self, t: i32) -> Self {
-        (b - a) * t + a
+        let a = Self::as_f64(a);
+        let b = Self::as_f64(b);
+        let t = t as f64;
+        Self::from_f64([
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+        ])
     }
 
     pub fn magnitude(v: Self) -> i32 {
-        (Self::sqr_magnitude(v) as f32).sqrt() as i32
+        Self::to_i32(Self::length_f64(Self::as_f64(v)))
     }
 
     pub fn max(a: Self, b: Self) -> Self {
@@ -124,29 +157,42 @@ impl VInt3 {
     }
 
     pub fn move_towards(current: Self, target: Self, max_distance_delta: i32) -> Self {
-        let d = target - current;
-        let m = Self::magnitude(d);
-        if m < max_distance_delta || m == 0 {
+        let current_f = Self::as_f64(current);
+        let target_f = Self::as_f64(target);
+        let delta = [
+            target_f[0] - current_f[0],
+            target_f[1] - current_f[1],
+            target_f[2] - current_f[2],
+        ];
+        let distance = Self::length_f64(delta);
+        let max_delta = max_distance_delta.max(0) as f64;
+        if distance == 0.0 || distance <= max_delta {
             target
         } else {
-            current + (d * (max_distance_delta / m))
+            let scale = max_delta / distance;
+            Self::from_f64([
+                current_f[0] + delta[0] * scale,
+                current_f[1] + delta[1] * scale,
+                current_f[2] + delta[2] * scale,
+            ])
         }
     }
 
     pub fn normalized(v: Self) -> Self {
-        let mag = Self::magnitude(v);
-        if mag == 0 {
+        let values = Self::as_f64(v);
+        let mag = Self::length_f64(values);
+        if mag == 0.0 || !mag.is_finite() {
             Self::zero()
         } else {
-            v / mag
+            Self::from_f64_round(values.map(|component| component / mag))
         }
     }
 
     pub fn orthogonal(v: Self) -> Self {
-        if v.z < v.x {
-            Self::new(v.y, -v.x, 0)
+        if (v.z as i64).abs() < (v.x as i64).abs() {
+            Self::new(v.y, v.x.saturating_neg(), 0)
         } else {
-            Self::new(0, -v.z, v.y)
+            Self::new(0, v.z.saturating_neg(), v.y)
         }
     }
 
@@ -160,8 +206,14 @@ impl VInt3 {
     }
 
     pub fn project(a: Self, b: Self) -> Self {
-        let m = Self::magnitude(b);
-        b * (Self::dot(a, b) / (m * m))
+        let a = Self::as_f64(a);
+        let b = Self::as_f64(b);
+        let magnitude_squared = b[0] * b[0] + b[1] * b[1] + b[2] * b[2];
+        if magnitude_squared == 0.0 {
+            return Self::zero();
+        }
+        let scale = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / magnitude_squared;
+        Self::from_f64(b.map(|component| component * scale))
     }
 
     pub fn project_on_plane(vector: Self, plane_normal: Self) -> Self {
@@ -182,38 +234,61 @@ impl VInt3 {
         max_radians_delta: f32,
         max_magnitude_delta: i32,
     ) -> Self {
-        let mag_cur = Self::magnitude(current);
-        let mag_tar = Self::magnitude(target);
-        let new_mag = mag_cur + max_magnitude_delta * if mag_tar > mag_cur { 1 } else { -1 };
-        let new_mag = new_mag.min(mag_cur.max(mag_tar)).max(mag_cur.min(mag_tar));
-
-        let total_angle = Self::angle(current, target) - max_radians_delta;
-        if total_angle <= 0.0 {
-            return Self::normalized(target) * new_mag;
-        } else if total_angle >= std::f32::consts::PI {
-            return Self::normalized(-target) * new_mag;
-        }
-
-        let mut axis = Self::cross(current, target);
-        let mag_axis = Self::magnitude(axis);
-        if mag_axis == 0 {
-            axis = Self::normalized(Self::cross(current, current + Self::new(4, 5, -4)));
+        let current_f = Self::as_f64(current);
+        let target_f = Self::as_f64(target);
+        let current_mag = Self::length_f64(current_f);
+        let target_mag = Self::length_f64(target_f);
+        let magnitude_step = max_magnitude_delta.max(0) as f64;
+        let new_magnitude = if target_mag > current_mag {
+            (current_mag + magnitude_step).min(target_mag)
         } else {
-            axis = axis / mag_axis;
+            (current_mag - magnitude_step).max(target_mag)
+        };
+
+        if target_mag == 0.0 {
+            if current_mag == 0.0 {
+                return Self::zero();
+            }
+            let scale = new_magnitude / current_mag;
+            return Self::from_f64_round(current_f.map(|component| component * scale));
+        }
+        if current_mag == 0.0 {
+            let scale = new_magnitude / target_mag;
+            return Self::from_f64_round(target_f.map(|component| component * scale));
         }
 
-        let current_normalized = Self::normalized(current);
-        let new_vector_x =
-            (current_normalized.x as f32 * max_radians_delta.cos()) as i32
-                + Self::cross(axis, current_normalized).x;
-        let new_vector_y =
-            (current_normalized.y as f32 * max_radians_delta.cos()) as i32
-                + Self::cross(axis, current_normalized).y;
-        let new_vector_z =
-            (current_normalized.z as f32 * max_radians_delta.cos()) as i32
-                + Self::cross(axis, current_normalized).z;
-        let new_vector = Self::new(new_vector_x, new_vector_y, new_vector_z);
-        new_vector * new_mag
+        let from = current_f.map(|component| component / current_mag);
+        let to = target_f.map(|component| component / target_mag);
+        let cross = Self::cross_f64(from, to);
+        let cross_mag = Self::length_f64(cross);
+        let dot = (from[0] * to[0] + from[1] * to[1] + from[2] * to[2]).clamp(-1.0, 1.0);
+        let angle = cross_mag.atan2(dot);
+        let delta = if max_radians_delta.is_finite() {
+            (max_radians_delta as f64)
+                .max(0.0)
+                .min(std::f64::consts::PI)
+        } else {
+            0.0
+        };
+        let rotated = if angle <= delta {
+            to
+        } else {
+            let axis = if cross_mag <= f64::EPSILON {
+                let orthogonal = Self::as_f64(Self::orthogonal(current));
+                let length = Self::length_f64(orthogonal);
+                orthogonal.map(|component| component / length)
+            } else {
+                cross.map(|component| component / cross_mag)
+            };
+            let axis_cross_from = Self::cross_f64(axis, from);
+            let rotation = delta.min(angle);
+            [
+                from[0] * rotation.cos() + axis_cross_from[0] * rotation.sin(),
+                from[1] * rotation.cos() + axis_cross_from[1] * rotation.sin(),
+                from[2] * rotation.cos() + axis_cross_from[2] * rotation.sin(),
+            ]
+        };
+        Self::from_f64_round(rotated.map(|component| component * new_magnitude))
     }
 
     pub fn scale(a: Self, b: Self) -> Self {
@@ -235,33 +310,110 @@ impl VInt3 {
     }
 
     pub fn slerp_unclamped(a: Self, b: Self, t: i32) -> Self {
-        let mag_a = Self::magnitude(a);
-        let mag_b = Self::magnitude(b);
-        let a_norm = a / mag_a;
-        let b_norm = b / mag_b;
-        let dot = (Self::dot(a_norm, b_norm) as f32).max(-1.0).min(1.0);
-        let theta = dot.acos() * (t as f32);
-        let relative_vec = Self::normalized(b_norm - a_norm * (dot as i32));
-        let new_vec_x = (a_norm.x as f32 * theta.cos()) as i32
-            + (relative_vec.x as f32 * theta.sin()) as i32;
-        let new_vec_y = (a_norm.y as f32 * theta.cos()) as i32
-            + (relative_vec.y as f32 * theta.sin()) as i32;
-        let new_vec_z = (a_norm.z as f32 * theta.cos()) as i32
-            + (relative_vec.z as f32 * theta.sin()) as i32;
-        let new_vec = Self::new(new_vec_x, new_vec_y, new_vec_z);
-        new_vec * (mag_a + (mag_b - mag_a) * t)
+        let a_f = Self::as_f64(a);
+        let b_f = Self::as_f64(b);
+        let mag_a = Self::length_f64(a_f);
+        let mag_b = Self::length_f64(b_f);
+        if mag_a == 0.0 || mag_b == 0.0 {
+            return Self::lerp_unclamped(a, b, t);
+        }
+        let from = a_f.map(|component| component / mag_a);
+        let to = b_f.map(|component| component / mag_b);
+        let dot = (from[0] * to[0] + from[1] * to[1] + from[2] * to[2]).clamp(-1.0, 1.0);
+        let theta = dot.acos() * t as f64;
+        let mut relative = [
+            to[0] - from[0] * dot,
+            to[1] - from[1] * dot,
+            to[2] - from[2] * dot,
+        ];
+        let mut relative_mag = Self::length_f64(relative);
+        if relative_mag <= f64::EPSILON {
+            relative = Self::as_f64(Self::orthogonal(a));
+            relative_mag = Self::length_f64(relative);
+        }
+        relative = relative.map(|component| component / relative_mag);
+        let magnitude = mag_a + (mag_b - mag_a) * t as f64;
+        Self::from_f64_round([
+            (from[0] * theta.cos() + relative[0] * theta.sin()) * magnitude,
+            (from[1] * theta.cos() + relative[1] * theta.sin()) * magnitude,
+            (from[2] * theta.cos() + relative[2] * theta.sin()) * magnitude,
+        ])
     }
 
     pub fn sqr_magnitude(v: Self) -> i32 {
-        v.x * v.x + v.y * v.y + v.z * v.z
+        Self::saturate_i128(
+            v.x as i128 * v.x as i128 + v.y as i128 * v.y as i128 + v.z as i128 * v.z as i128,
+        )
     }
 
     pub fn to_spherical(vector: Self) -> (i32, f32, f32) {
         let rad = Self::magnitude(vector);
-        let v = ((vector.z as f32) / (rad as f32)).max(-1.0).min(1.0);
+        if rad == 0 {
+            return (0, 0.0, 0.0);
+        }
+        let v = ((vector.z as f64) / Self::length_f64(Self::as_f64(vector))).clamp(-1.0, 1.0);
         let theta = v.acos();
         let phi = (vector.y as f32).atan2(vector.x as f32);
-        (rad, theta, phi)
+        (rad, theta as f32, phi)
+    }
+
+    pub fn checked_div(self, rhs: i32) -> Option<Self> {
+        if rhs == 0 {
+            return None;
+        }
+        Some(Self {
+            x: self.x.checked_div(rhs)?,
+            y: self.y.checked_div(rhs)?,
+            z: self.z.checked_div(rhs)?,
+        })
+    }
+
+    fn as_f64(value: Self) -> [f64; 3] {
+        [value.x as f64, value.y as f64, value.z as f64]
+    }
+
+    fn length_f64(value: [f64; 3]) -> f64 {
+        (value[0] * value[0] + value[1] * value[1] + value[2] * value[2]).sqrt()
+    }
+
+    fn cross_f64(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    }
+
+    fn to_i32(value: f64) -> i32 {
+        if value.is_nan() {
+            0
+        } else if value >= i32::MAX as f64 {
+            i32::MAX
+        } else if value <= i32::MIN as f64 {
+            i32::MIN
+        } else {
+            value as i32
+        }
+    }
+
+    fn from_f64(value: [f64; 3]) -> Self {
+        Self::new(
+            Self::to_i32(value[0]),
+            Self::to_i32(value[1]),
+            Self::to_i32(value[2]),
+        )
+    }
+
+    fn from_f64_round(value: [f64; 3]) -> Self {
+        Self::new(
+            Self::to_i32(value[0].round()),
+            Self::to_i32(value[1].round()),
+            Self::to_i32(value[2].round()),
+        )
+    }
+
+    fn saturate_i128(value: i128) -> i32 {
+        value.clamp(i32::MIN as i128, i32::MAX as i128) as i32
     }
 }
 
@@ -269,9 +421,9 @@ impl Add<i32> for VInt3 {
     type Output = Self;
     fn add(self, rhs: i32) -> Self {
         Self {
-            x: self.x + rhs,
-            y: self.y + rhs,
-            z: self.z + rhs,
+            x: self.x.saturating_add(rhs),
+            y: self.y.saturating_add(rhs),
+            z: self.z.saturating_add(rhs),
         }
     }
 }
@@ -280,9 +432,9 @@ impl Sub<i32> for VInt3 {
     type Output = Self;
     fn sub(self, rhs: i32) -> Self {
         Self {
-            x: self.x - rhs,
-            y: self.y - rhs,
-            z: self.z - rhs,
+            x: self.x.saturating_sub(rhs),
+            y: self.y.saturating_sub(rhs),
+            z: self.z.saturating_sub(rhs),
         }
     }
 }
@@ -291,20 +443,9 @@ impl Mul<i32> for VInt3 {
     type Output = Self;
     fn mul(self, rhs: i32) -> Self {
         Self {
-            x: self.x * rhs,
-            y: self.y * rhs,
-            z: self.z * rhs,
-        }
-    }
-}
-
-impl Div<i32> for VInt3 {
-    type Output = Self;
-    fn div(self, rhs: i32) -> Self {
-        Self {
-            x: self.x / rhs,
-            y: self.y / rhs,
-            z: self.z / rhs,
+            x: self.x.saturating_mul(rhs),
+            y: self.y.saturating_mul(rhs),
+            z: self.z.saturating_mul(rhs),
         }
     }
 }
@@ -313,9 +454,9 @@ impl Add for VInt3 {
     type Output = Self;
     fn add(self, rhs: Self) -> Self {
         Self {
-            x: self.x + rhs.x,
-            y: self.y + rhs.y,
-            z: self.z + rhs.z,
+            x: self.x.saturating_add(rhs.x),
+            y: self.y.saturating_add(rhs.y),
+            z: self.z.saturating_add(rhs.z),
         }
     }
 }
@@ -324,9 +465,9 @@ impl Sub for VInt3 {
     type Output = Self;
     fn sub(self, rhs: Self) -> Self {
         Self {
-            x: self.x - rhs.x,
-            y: self.y - rhs.y,
-            z: self.z - rhs.z,
+            x: self.x.saturating_sub(rhs.x),
+            y: self.y.saturating_sub(rhs.y),
+            z: self.z.saturating_sub(rhs.z),
         }
     }
 }
@@ -334,55 +475,51 @@ impl Sub for VInt3 {
 impl Neg for VInt3 {
     type Output = Self;
     fn neg(self) -> Self {
-        self * -1
+        Self {
+            x: self.x.saturating_neg(),
+            y: self.y.saturating_neg(),
+            z: self.z.saturating_neg(),
+        }
     }
 }
 
 impl AddAssign<i32> for VInt3 {
     fn add_assign(&mut self, rhs: i32) {
-        self.x += rhs;
-        self.y += rhs;
-        self.z += rhs;
+        self.x = self.x.saturating_add(rhs);
+        self.y = self.y.saturating_add(rhs);
+        self.z = self.z.saturating_add(rhs);
     }
 }
 
 impl SubAssign<i32> for VInt3 {
     fn sub_assign(&mut self, rhs: i32) {
-        self.x -= rhs;
-        self.y -= rhs;
-        self.z -= rhs;
+        self.x = self.x.saturating_sub(rhs);
+        self.y = self.y.saturating_sub(rhs);
+        self.z = self.z.saturating_sub(rhs);
     }
 }
 
 impl MulAssign<i32> for VInt3 {
     fn mul_assign(&mut self, rhs: i32) {
-        self.x *= rhs;
-        self.y *= rhs;
-        self.z *= rhs;
-    }
-}
-
-impl DivAssign<i32> for VInt3 {
-    fn div_assign(&mut self, rhs: i32) {
-        self.x /= rhs;
-        self.y /= rhs;
-        self.z /= rhs;
+        self.x = self.x.saturating_mul(rhs);
+        self.y = self.y.saturating_mul(rhs);
+        self.z = self.z.saturating_mul(rhs);
     }
 }
 
 impl AddAssign for VInt3 {
     fn add_assign(&mut self, rhs: Self) {
-        self.x += rhs.x;
-        self.y += rhs.y;
-        self.z += rhs.z;
+        self.x = self.x.saturating_add(rhs.x);
+        self.y = self.y.saturating_add(rhs.y);
+        self.z = self.z.saturating_add(rhs.z);
     }
 }
 
 impl SubAssign for VInt3 {
     fn sub_assign(&mut self, rhs: Self) {
-        self.x -= rhs.x;
-        self.y -= rhs.y;
-        self.z -= rhs.z;
+        self.x = self.x.saturating_sub(rhs.x);
+        self.y = self.y.saturating_sub(rhs.y);
+        self.z = self.z.saturating_sub(rhs.z);
     }
 }
 
@@ -395,5 +532,57 @@ impl Default for VInt3 {
 impl std::fmt::Display for VInt3 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "({}, {}, {})", self.x, self.y, self.z)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotate_towards_applies_angle_and_magnitude_limits() {
+        let halfway = VInt3::rotate_towards(
+            VInt3::new(10, 0, 0),
+            VInt3::new(0, 10, 0),
+            std::f32::consts::FRAC_PI_4,
+            0,
+        );
+        assert_eq!(halfway, VInt3::new(7, 7, 0));
+
+        let reached_target = VInt3::rotate_towards(
+            VInt3::new(10, 0, 0),
+            VInt3::new(0, 5, 0),
+            std::f32::consts::FRAC_PI_2,
+            5,
+        );
+        assert_eq!(reached_target, VInt3::new(0, 5, 0));
+
+        let finite_antiparallel = VInt3::rotate_towards(
+            VInt3::right() * 10,
+            VInt3::left() * 10,
+            std::f32::consts::FRAC_PI_2,
+            0,
+        );
+        assert_eq!(finite_antiparallel, VInt3::new(0, 0, 10));
+    }
+
+    #[test]
+    fn integer_overflow_saturates_and_division_reports_failure() {
+        assert_eq!(
+            VInt3::new(i32::MAX, i32::MIN, 2) + VInt3::one(),
+            VInt3::new(i32::MAX, i32::MIN + 1, 3)
+        );
+        assert_eq!(VInt3::new(i32::MAX, 0, 0) * 2, VInt3::new(i32::MAX, 0, 0));
+        assert_eq!(VInt3::new(i32::MIN, 1, 1).checked_div(-1), None);
+        assert_eq!(VInt3::one().checked_div(0), None);
+        assert_eq!(VInt3::magnitude(VInt3::new(i32::MAX, 0, 0)), i32::MAX);
+    }
+
+    #[test]
+    fn zero_direction_operations_are_finite() {
+        assert_eq!(VInt3::angle(VInt3::zero(), VInt3::right()), 0.0);
+        assert_eq!(VInt3::project(VInt3::one(), VInt3::zero()), VInt3::zero());
+        assert_eq!(VInt3::to_spherical(VInt3::zero()), (0, 0.0, 0.0));
+        assert_eq!(VInt3::normalized(VInt3::new(3, 4, 0)), VInt3::new(1, 1, 0));
     }
 }

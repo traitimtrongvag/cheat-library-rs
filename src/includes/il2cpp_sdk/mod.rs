@@ -2,24 +2,23 @@
 
 pub mod il2cpp;
 pub mod il2cpp_types;
+pub mod matrix4x4;
+pub mod quaternion;
+pub mod rect;
 pub mod unity;
 pub mod vector2;
 pub mod vector3;
 pub mod vint3;
-pub mod quaternion;
-pub mod matrix4x4;
-pub mod rect;
-
 
 pub use il2cpp::*;
 pub use il2cpp_types::*;
+pub use matrix4x4::Matrix4x4;
+pub use quaternion::{Quaternion, DEG2RAD, RAD2DEG};
+pub use rect::Rect;
 pub use unity::*;
 pub use vector2::Vector2;
 pub use vector3::Vector3;
 pub use vint3::VInt3;
-pub use quaternion::{Quaternion, DEG2RAD, RAD2DEG};
-pub use matrix4x4::Matrix4x4;
-pub use rect::Rect;
 
 pub type Il2CppString = il2cpp_types::Il2CppString;
 
@@ -41,7 +40,7 @@ mod tests {
     fn test_vector3_operations() {
         let v1 = Vector3::new(1.0, 2.0, 3.0);
         let v2 = Vector3::new(4.0, 5.0, 6.0);
-        
+
         let sum = v1 + v2;
         assert_eq!(sum.x, 5.0);
         assert_eq!(sum.y, 7.0);
@@ -68,9 +67,9 @@ mod tests {
     #[test]
     fn test_matrix4x4_identity() {
         let m = Matrix4x4::identity();
-        assert_eq!(m.get(0, 0), 1.0);
-        assert_eq!(m.get(1, 1), 1.0);
-        assert_eq!(m.get(2, 2), 1.0);
-        assert_eq!(m.get(3, 3), 1.0);
+        assert_eq!(m.get(0, 0), Some(1.0));
+        assert_eq!(m.get(1, 1), Some(1.0));
+        assert_eq!(m.get(2, 2), Some(1.0));
+        assert_eq!(m.get(3, 3), Some(1.0));
     }
 }
