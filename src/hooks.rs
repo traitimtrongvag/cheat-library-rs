@@ -1,3 +1,6 @@
+//! Coordinates process-wide Android/EGL hooks and asynchronous IL2CPP startup.
+//! Window dimensions and Unity input are handed to the render integration
+//! without calling ImGui from the intercepted game-thread methods.
 #![allow(non_camel_case_types, non_snake_case)]
 
 use crate::imgui_api::platform::android::TouchEvent;

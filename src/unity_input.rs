@@ -1,3 +1,6 @@
+//! Discovers legacy Unity input methods and installs only the needed hooks.
+//! `get_touchCount` samples `GetTouch(0)` directly; touch phases and coordinates
+//! become queued Android-style events, never direct ImGui calls on Unity's thread.
 use crate::imgui_api::platform::android::{TouchEvent, TouchPoint};
 use crate::includes::il2cpp_sdk as sdk;
 use std::ffi::c_void;
@@ -485,6 +488,7 @@ fn load_original(original: &AtomicPtr<c_void>) -> *mut c_void {
     if !function.is_null() {
         return function;
     }
+    // Dobby may enter the replacement just before the trampoline is published.
     let _install_guard = HOOK_INSTALL_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

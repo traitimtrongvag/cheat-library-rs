@@ -1,3 +1,5 @@
+// Builds the Android C++ boundary, selects the matching Dobby archive, and
+// generates the Rust declarations for the wrapper's exported functions.
 use std::env;
 use std::path::PathBuf;
 use std::process::Command;

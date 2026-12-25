@@ -1,3 +1,6 @@
+//! Registers native integrations and owns their render-thread lifecycle.
+//! Touch events enter through a synchronized dispatcher, which tracks gesture
+//! capture and forwards queued events only while the matching EGL context is active.
 mod android_egl;
 
 use crate::imgui_api::platform::android::{TouchEvent, TouchPoint};

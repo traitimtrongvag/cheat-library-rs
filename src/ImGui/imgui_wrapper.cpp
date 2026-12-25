@@ -1,3 +1,5 @@
+// Implements the stable C ABI used by Rust. This layer owns ImGui's native
+// context and frame state, and validates queued input before updating ImGuiIO.
 #include "imgui.h"
 #include "imgui_impl_android.h"
 #include "imgui_impl_opengl3.h"

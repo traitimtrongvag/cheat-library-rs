@@ -1,3 +1,5 @@
+//! Owns frame sequencing and frame-scoped state. Queued input is drained before
+//! `NewFrame`, while Unity's capture decision is published after `Render`.
 use super::{context, ffi, ui::Ui, UiError};
 use std::sync::atomic::{AtomicBool, Ordering};
 

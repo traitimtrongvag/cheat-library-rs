@@ -1,3 +1,6 @@
+//! Exports the library's C ABI for lifecycle, rendering, UI, and host input.
+//! Borrowed Android events are validated and copied into queues rather than
+//! retained past the call that receives them.
 use crate::hooks;
 use crate::imgui_api::platform::android::{TouchEvent, TouchPoint};
 use std::ffi::{c_char, c_void};

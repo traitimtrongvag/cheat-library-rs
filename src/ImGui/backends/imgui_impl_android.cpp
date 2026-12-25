@@ -1,7 +1,6 @@
 
-
-
-
+// Bridges Android's native input and display lifecycle to ImGui. When Rust
+// owns touch input, finger events are filtered here to prevent duplicate input.
 #include "../imgui.h"
 #ifndef IMGUI_DISABLE
 #include "imgui_impl_android.h"

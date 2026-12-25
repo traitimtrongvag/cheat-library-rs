@@ -5,6 +5,7 @@
 #include "../imgui.h"      // IMGUI_IMPL_API
 #ifndef IMGUI_DISABLE
 
+// Android platform backend entry points used by the C++ wrapper.
 struct ANativeWindow;
 struct AInputEvent;
 

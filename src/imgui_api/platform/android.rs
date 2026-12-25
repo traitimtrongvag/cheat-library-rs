@@ -1,3 +1,6 @@
+//! Adapts host and Unity input for ImGui: key/text events are buffered from host
+//! threads, touch gestures are validated on the render thread, and Unity's
+//! mouse-capture decision is published as an atomic snapshot.
 use super::super::{context, ffi};
 use std::collections::VecDeque;
 use std::ffi::{c_void, CString};

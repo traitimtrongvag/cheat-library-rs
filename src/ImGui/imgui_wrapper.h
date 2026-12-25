@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// C ABI shared with Rust FFI; keep declarations synchronized with
+// imgui_wrapper.cpp.
 #ifdef __cplusplus
 extern "C" {
 #endif

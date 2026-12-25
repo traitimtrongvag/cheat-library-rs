@@ -1,3 +1,5 @@
+//! Public Rust facade for ImGui context, widgets, styling, and platform input.
+//! Submodules keep the C++ boundary private while exposing typed Rust APIs.
 #![allow(non_snake_case, dead_code, deprecated)]
 
 mod assets;
