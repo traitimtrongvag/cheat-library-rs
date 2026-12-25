@@ -1,11 +1,12 @@
 #![allow(non_camel_case_types, non_snake_case)]
 
 use crate::imgui_api::platform::android::TouchEvent;
-use crate::includes::dobby::*;
+use crate::includes::dobby::{DobbyDestroy, RT_SUCCESS};
+use std::collections::HashMap;
 use std::ffi::{c_void, CString};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -28,6 +29,8 @@ static ORIG_EGL_SWAP_BUFFERS: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut()
 static SURFACE_WIDTH: AtomicI32 = AtomicI32::new(0);
 static SURFACE_HEIGHT: AtomicI32 = AtomicI32::new(0);
 static SURFACE_SIZE_WARNING_LOGGED: AtomicBool = AtomicBool::new(false);
+static EGL_SWAP_FIRST_CALL_LOGGED: AtomicBool = AtomicBool::new(false);
+static LIBRARY_HANDLES: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
 
 type GetWidthFn = unsafe extern "C" fn(*mut c_void) -> i32;
 type GetHeightFn = unsafe extern "C" fn(*mut c_void) -> i32;
@@ -75,6 +78,10 @@ extern "C" fn hooked_egl_swap_buffers(display: *mut c_void, surface: *mut c_void
         return 0;
     }
     let orig: EglSwapBuffersFn = unsafe { std::mem::transmute(original) };
+    if !EGL_SWAP_FIRST_CALL_LOGGED.swap(true, Ordering::AcqRel) {
+        log::info!("[hook] eglSwapBuffers hook invoked (display={display:?}, surface={surface:?})");
+    }
+    crate::includes::il2cpp_sdk::notify_first_render_frame();
     let w = SURFACE_WIDTH.load(Ordering::Acquire);
     let h = SURFACE_HEIGHT.load(Ordering::Acquire);
     if w > 0 && h > 0 {
@@ -90,15 +97,35 @@ extern "C" fn hooked_egl_swap_buffers(display: *mut c_void, surface: *mut c_void
 }
 
 fn resolve(image: &str, symbol: &str) -> Result<*mut c_void, String> {
-    log::info!("[dobby] resolve image={image} symbol={symbol}");
+    if image.contains("libil2cpp.so") {
+        return Err("IL2CPP hooks must use configured RVAs, not symbol lookup".to_owned());
+    }
     let image_c = CString::new(image).map_err(|_| "invalid image".to_owned())?;
     let symbol_c = CString::new(symbol).map_err(|_| "invalid symbol".to_owned())?;
-    let addr = unsafe { DobbySymbolResolver(image_c.as_ptr(), symbol_c.as_ptr()) };
+    let handles = LIBRARY_HANDLES.get_or_init(|| Mutex::new(HashMap::new()));
+    let handle = {
+        let mut handles = handles
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(&handle) = handles.get(image) {
+            handle as *mut c_void
+        } else {
+            let handle =
+                unsafe { libc::dlopen(image_c.as_ptr(), libc::RTLD_NOW | libc::RTLD_NOLOAD) };
+            if handle.is_null() {
+                log::error!("[hook] loaded library not found for symbol {symbol}: {image}");
+                return Err(format!("library is not loaded: {image}"));
+            }
+            handles.insert(image.to_owned(), handle as usize);
+            handle
+        }
+    };
+    let addr = unsafe { libc::dlsym(handle, symbol_c.as_ptr()) };
     if addr.is_null() {
-        log::error!("[dobby] resolve null: {symbol}");
+        log::error!("[hook] dlsym failed for {symbol} in {image}");
         Err(format!("unresolved: {symbol}"))
     } else {
-        log::info!("[dobby] resolve ok: {symbol} -> {addr:?}");
+        log::info!("[hook] resolved {symbol} in {image}: {addr:?}");
         Ok(addr)
     }
 }
@@ -110,23 +137,10 @@ fn install(
     original: &'static AtomicPtr<c_void>,
 ) -> Result<InstalledHook, String> {
     let addr = resolve(image, symbol)?;
-    let mut orig: dobby_dummy_func_t = ptr::null_mut();
-    let rc = unsafe { DobbyHook(addr, replacement, &mut orig) };
-    log::info!("[dobby] DobbyHook {symbol} rc={rc} orig={orig:?}");
-    if rc != RT_SUCCESS || orig.is_null() {
-        log::error!("[dobby] DobbyHook failed {symbol}: rc={rc}");
-        if rc == RT_SUCCESS {
-            let destroy_rc = unsafe { DobbyDestroy(addr) };
-            if destroy_rc != RT_SUCCESS {
-                log::error!(
-                    "[dobby] Could not roll back {symbol} after receiving a null original: \
-                     {destroy_rc}"
-                );
-            }
-        }
-        return Err(format!("DobbyHook failed for {symbol}: {rc}"));
-    }
-    original.store(orig, Ordering::Release);
+    let orig =
+        unsafe { crate::includes::macros::hook_address_with_original(addr as usize, replacement) }
+            .map_err(|error| format!("could not hook {symbol}: {error}"))?;
+    original.store(orig.as_ptr(), Ordering::Release);
     Ok(InstalledHook {
         target: addr,
         original,
@@ -217,14 +231,24 @@ fn initialize_for_epoch(epoch: u64, wait_for_il2cpp: bool) -> bool {
         return false;
     }
     if wait_for_il2cpp {
-        match crate::includes::il2cpp_sdk::wait_for_il2cpp_default() {
-            Ok(()) => log::info!("[init] IL2CPP runtime attached"),
-            Err(error) => log::error!("[init] IL2CPP runtime unavailable: {error}"),
+        if let Err(error) = crate::includes::il2cpp_sdk::prepare_il2cpp_init_hook_default() {
+            log::warn!("[init] Could not prepare IL2CPP init readiness hook: {error}");
         }
     }
     if let Err(error) = ensure_hooks_installed() {
         log::error!("[coord] Hook installation failed: {error}");
         return false;
+    }
+    if wait_for_il2cpp {
+        match crate::includes::il2cpp_sdk::wait_for_il2cpp_default() {
+            Ok(()) => {
+                log::info!("[init] IL2CPP runtime is ready after the first render frame");
+                log::info!("[init] starting Unity input discovery");
+                crate::unity_input::initialize();
+                log::info!("[init] Unity input discovery finished");
+            }
+            Err(error) => log::error!("[init] IL2CPP runtime unavailable: {error}"),
+        }
     }
 
     let mut state = lock_state();
@@ -333,6 +357,10 @@ pub(crate) fn shutdown() -> bool {
 
 fn is_active() -> bool {
     accepts_callbacks(*lock_state())
+}
+
+pub(crate) fn input_is_ready() -> bool {
+    is_active() && crate::integration::is_render_initialized()
 }
 
 fn accepts_callbacks(state: ManagerState) -> bool {

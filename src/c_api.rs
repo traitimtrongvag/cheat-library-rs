@@ -1,14 +1,47 @@
 use crate::hooks;
 use crate::imgui_api::platform::android::{TouchEvent, TouchPoint};
-use std::ffi::c_char;
+use std::ffi::{c_char, c_void};
 use std::slice;
 
 const MAX_ACTIVE_POINTERS: usize = 32;
 const MAX_COMMITTED_TEXT_UTF16_UNITS: usize = 64 * 1024;
 
+#[cfg(target_os = "android")]
+const AINPUT_EVENT_TYPE_KEY: i32 = 1;
+#[cfg(target_os = "android")]
+const AINPUT_EVENT_TYPE_MOTION: i32 = 2;
+#[cfg(target_os = "android")]
+const AMOTION_EVENT_ACTION_MASK: i32 = 0xff;
+#[cfg(target_os = "android")]
+const AMOTION_EVENT_ACTION_POINTER_INDEX_MASK: i32 = 0xff00;
+#[cfg(target_os = "android")]
+const AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT: u32 = 8;
+#[cfg(target_os = "android")]
+const AMOTION_EVENT_TOOL_TYPE_UNKNOWN: i32 = 0;
+#[cfg(target_os = "android")]
+const AMOTION_EVENT_TOOL_TYPE_FINGER: i32 = 1;
+
+#[cfg(target_os = "android")]
+#[link(name = "android")]
+extern "C" {
+    fn AInputEvent_getType(event: *const c_void) -> i32;
+    fn AKeyEvent_getKeyCode(event: *const c_void) -> i32;
+    fn AKeyEvent_getScanCode(event: *const c_void) -> i32;
+    fn AKeyEvent_getAction(event: *const c_void) -> i32;
+    fn AKeyEvent_getMetaState(event: *const c_void) -> i32;
+    fn AMotionEvent_getAction(event: *const c_void) -> i32;
+    fn AMotionEvent_getPointerCount(event: *const c_void) -> i32;
+    fn AMotionEvent_getPointerId(event: *const c_void, pointer_index: usize) -> i32;
+    fn AMotionEvent_getToolType(event: *const c_void, pointer_index: usize) -> i32;
+    fn AMotionEvent_getX(event: *const c_void, pointer_index: usize) -> f32;
+    fn AMotionEvent_getY(event: *const c_void, pointer_index: usize) -> f32;
+}
+
 pub const STATUS_OK: i32 = 0;
 pub const STATUS_TOUCH_CAPTURED: i32 = 1;
 pub const STATUS_TOUCH_PASSTHROUGH: i32 = 2;
+pub const STATUS_INPUT_HANDLED: i32 = 3;
+pub const STATUS_INPUT_IGNORED: i32 = 4;
 pub const ERROR_INVALID_ARGUMENT: i32 = -1;
 pub const ERROR_INITIALIZATION_FAILED: i32 = -2;
 pub const ERROR_RENDER_UNAVAILABLE: i32 = -3;
@@ -185,6 +218,110 @@ pub extern "C" fn cheat_library_rs_wants_text_input() -> i32 {
     i32::from(crate::imgui_api::frame::wants_text_input())
 }
 
+/// Copies a borrowed Android NDK key or touch event into the render-thread
+/// input queue. It is safe to call synchronously from Android's input thread;
+/// events are delivered to ImGui before the next `NewFrame`.
+///
+/// # Safety
+/// `event` must point to a valid `AInputEvent` that remains valid for this call.
+#[no_mangle]
+pub unsafe extern "C" fn cheat_library_rs_handle_android_input_event(event: *mut c_void) -> i32 {
+    if event.is_null() {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    if !hooks::input_is_ready() {
+        return STATUS_INPUT_IGNORED;
+    }
+    #[cfg(target_os = "android")]
+    {
+        unsafe { queue_native_android_input_event(event) }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        STATUS_INPUT_IGNORED
+    }
+}
+
+#[cfg(target_os = "android")]
+unsafe fn queue_native_android_input_event(event: *mut c_void) -> i32 {
+    match unsafe { AInputEvent_getType(event) } {
+        AINPUT_EVENT_TYPE_KEY => {
+            let key_code = unsafe { AKeyEvent_getKeyCode(event) };
+            let scan_code = unsafe { AKeyEvent_getScanCode(event) };
+            let action = unsafe { AKeyEvent_getAction(event) };
+            let meta_state = unsafe { AKeyEvent_getMetaState(event) };
+            match crate::imgui_api::platform::android::queue_android_key_event(
+                key_code, scan_code, action, meta_state,
+            ) {
+                Ok(()) => STATUS_INPUT_HANDLED,
+                Err(crate::imgui_api::AndroidInputError::ContextUnavailable) => {
+                    STATUS_INPUT_IGNORED
+                }
+                Err(error) => {
+                    log::warn!("Unable to queue Android key event: {error}");
+                    ERROR_OPERATION_FAILED
+                }
+            }
+        }
+        AINPUT_EVENT_TYPE_MOTION => unsafe { queue_native_motion_event(event) },
+        _ => STATUS_INPUT_IGNORED,
+    }
+}
+
+#[cfg(target_os = "android")]
+unsafe fn queue_native_motion_event(event: *mut c_void) -> i32 {
+    let packed_action = unsafe { AMotionEvent_getAction(event) };
+    let action = packed_action & AMOTION_EVENT_ACTION_MASK;
+    if action == 3 {
+        return unsafe { cheat_library_rs_touch_event(action, 0, 0.0, 0.0, std::ptr::null(), 0) };
+    }
+    if !matches!(action, 0 | 1 | 2 | 5 | 6) {
+        return STATUS_INPUT_IGNORED;
+    }
+
+    let pointer_count = unsafe { AMotionEvent_getPointerCount(event) };
+    let pointer_index = ((packed_action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK)
+        >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT) as usize;
+    if pointer_count <= 0
+        || pointer_count as usize > MAX_ACTIVE_POINTERS
+        || pointer_index >= pointer_count as usize
+    {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    let tool_type = unsafe { AMotionEvent_getToolType(event, pointer_index) };
+    if !matches!(
+        tool_type,
+        AMOTION_EVENT_TOOL_TYPE_UNKNOWN | AMOTION_EVENT_TOOL_TYPE_FINGER
+    ) {
+        return STATUS_INPUT_IGNORED;
+    }
+
+    let mut pointers = Vec::with_capacity(pointer_count as usize);
+    for index in 0..pointer_count as usize {
+        pointers.push(CheatLibraryRsTouchPoint {
+            pointer_id: unsafe { AMotionEvent_getPointerId(event, index) },
+            x: unsafe { AMotionEvent_getX(event, index) },
+            y: unsafe { AMotionEvent_getY(event, index) },
+        });
+    }
+    let pointer = pointers[pointer_index];
+    let (pointer_array, array_len) = if matches!(action, 2 | 6) {
+        (pointers.as_ptr(), pointers.len())
+    } else {
+        (std::ptr::null(), 0)
+    };
+    unsafe {
+        cheat_library_rs_touch_event(
+            action,
+            pointer.pointer_id,
+            pointer.x,
+            pointer.y,
+            pointer_array,
+            array_len,
+        )
+    }
+}
+
 /// For Move, `pointers` contains every active pointer. For PointerUp, it
 /// contains every pointer in the MotionEvent, including the lifted pointer.
 ///
@@ -207,12 +344,12 @@ pub unsafe extern "C" fn cheat_library_rs_touch_event(
     };
 
     match action {
-        AndroidTouchAction::Down => dispatch_touch_event(TouchEvent::Down(TouchPoint::new(
-            pointer_id, x, y,
-        ))),
-        AndroidTouchAction::PointerDown => dispatch_touch_event(TouchEvent::PointerDown(
-            TouchPoint::new(pointer_id, x, y),
-        )),
+        AndroidTouchAction::Down => {
+            dispatch_touch_event(TouchEvent::Down(TouchPoint::new(pointer_id, x, y)))
+        }
+        AndroidTouchAction::PointerDown => {
+            dispatch_touch_event(TouchEvent::PointerDown(TouchPoint::new(pointer_id, x, y)))
+        }
         AndroidTouchAction::Move => {
             let points = match unsafe { read_touch_points(pointers, pointer_count) } {
                 Ok(points) => points,
@@ -363,9 +500,7 @@ fn without_lifted_pointer(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        decode_android_touch_action, without_lifted_pointer, AndroidTouchAction,
-    };
+    use super::{decode_android_touch_action, without_lifted_pointer, AndroidTouchAction};
     use crate::imgui_api::platform::android::TouchPoint;
 
     #[test]

@@ -70,7 +70,7 @@ fn read_media_volume() -> Result<i32, String> {
         Ok(mut env) => read_media_volume_with_env(&mut env),
         Err(_) => {
             let mut env = vm
-                .attach_current_thread()
+                .attach_current_thread_permanently()
                 .map_err(|error| format!("could not attach render thread to JNI: {error}"))?;
             read_media_volume_with_env(&mut env)
         }

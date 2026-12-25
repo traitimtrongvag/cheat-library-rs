@@ -28,8 +28,11 @@ not accepted; an application `Context` alone is not sufficient. Rust hosts can
 read the same cached state through `imgui_api::wants_text_input()`.
 
 The NDK backend forwards key and modifier events; NDK keycodes are not treated
-as Unicode. Hosts should forward NDK events through
+as Unicode. Rust callers can forward a borrowed event through
 `imgui_api::platform::android::handle_input_event()` on the ImGui thread.
+Android hosts that receive events on a separate input thread can instead call
+`cheat_library_rs_handle_android_input_event()`. It copies supported key data
+into a bounded queue and delivers it before the next ImGui frame.
 
 For soft-keyboard text, forward committed text from the host's Android IME via
 `imgui_api::platform::android::queue_committed_text(&str)` or
@@ -66,10 +69,18 @@ current lifecycle caveats.
 
 ## Touch path
 
-There is no InputConsumer, `libinput.so`, Java `MotionEvent`, or other native
-input hook in the library. The host app owns input acquisition. An app-side
-adapter converts events to `CheatLibraryRsTouchPoint` values and calls
-`cheat_library_rs_touch_event()`.
+The Android integration does not acquire system input through InputConsumer,
+`libinput.so`, or Java `MotionEvent`; the host app owns Android input
+acquisition. The library does include a Unity input hook: after IL2CPP becomes
+ready, it resolves `UnityEngine.Input` methods by name and suppresses Unity
+touch or mouse input while ImGui captures the pointer. It does not use
+game-specific offsets.
+
+An Android host can pass a borrowed NDK event to
+`cheat_library_rs_handle_android_input_event()` or convert touch input into
+`CheatLibraryRsTouchPoint` values and call `cheat_library_rs_touch_event()`.
+The native event function does not retain the Android event pointer or replace
+the host's normal input dispatch.
 
 The dispatcher checks the current menu capture rectangle on `DOWN`. Events
 outside it pass through. Once the overlay captures a gesture, it retains
@@ -89,8 +100,9 @@ and version.
    `cheat_library_rs_initialize()` and check its result.
 3. Keep the existing EGL loop and let the installed `eglSwapBuffers` hook
    drive the built-in overlay.
-4. In the app's existing input dispatch, forward normalized touch events.
-   Preserve the app's normal handling when the C ABI reports passthrough.
+4. In the app's existing input dispatch, forward either NDK events or
+   normalized touch events. Preserve normal handling when the C ABI reports
+   `INPUT_IGNORED` or `TOUCH_PASSTHROUGH`.
 5. Call `cheat_library_rs_shutdown()` to deactivate the integration. Installed
    process hooks remain present but inactive; keep the shared library loaded
    for the rest of the process lifetime.

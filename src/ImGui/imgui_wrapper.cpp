@@ -465,6 +465,46 @@ extern "C" bool ImGui_AndroidQueueTouchEvent(int32_t action, float x, float y) {
     }
 }
 
+extern "C" bool ImGui_AndroidUnityInputWantsCaptureMouse() {
+    return ImGui::GetCurrentContext() != nullptr &&
+           ImGui::GetIO().WantCaptureMouse;
+}
+
+extern "C" bool ImGui_AndroidUnityInputBeginTouch() {
+    if (ImGui::GetCurrentContext() == nullptr) {
+        return false;
+    }
+    ImGui::GetIO().AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+    return true;
+}
+
+extern "C" bool ImGui_AndroidUnityInputTouchEvent(
+    int32_t phase, float x, float unity_y) {
+    if (ImGui::GetCurrentContext() == nullptr) {
+        return false;
+    }
+
+    ImGuiIO& io = ImGui::GetIO();
+    const float y = io.DisplaySize.y - unity_y;
+    switch (phase) {
+        case 0:
+            io.AddMousePosEvent(x, y);
+            io.AddMouseButtonEvent(0, true);
+            break;
+        case 1:
+            io.AddMousePosEvent(x, y);
+            break;
+        case 3:
+            io.AddMousePosEvent(x, y);
+            io.AddMouseButtonEvent(0, false);
+            io.AddMousePosEvent(-1.0f, -1.0f);
+            break;
+        default:
+            break;
+    }
+    return io.WantCaptureMouse;
+}
+
 extern "C" bool ImGui_Render() {
     if (ImGui::GetCurrentContext() == nullptr || !g_frame_active) {
         return false;

@@ -466,6 +466,10 @@ pub(crate) fn queue_touch_event(event: TouchEvent<'_>) -> Result<bool, String> {
     Ok(dispatcher.dispatch(event))
 }
 
+pub(crate) fn is_render_initialized() -> bool {
+    RENDER_INITIALIZED.load(Ordering::Acquire)
+}
+
 pub(crate) fn set_touch_capture_rect(rect: Option<TouchRect>) {
     lock_touch_dispatcher().capture_rect = rect;
 }

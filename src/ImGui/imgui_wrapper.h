@@ -28,6 +28,9 @@ bool ImGui_AndroidQueueKeyEvent(int32_t key_code, int32_t scan_code, int32_t act
 bool ImGui_AndroidQueueCommittedText(const char* utf8_text);
 bool ImGui_AndroidSetRustTouchInput(bool enabled);
 bool ImGui_AndroidQueueTouchEvent(int32_t action, float x, float y);
+bool ImGui_AndroidUnityInputWantsCaptureMouse();
+bool ImGui_AndroidUnityInputBeginTouch();
+bool ImGui_AndroidUnityInputTouchEvent(int32_t phase, float x, float unity_y);
 bool ImGui_AndroidNewFrame(int width, int height);
 bool ImGui_OpenGL3NewFrame();
 bool ImGui_NewFrame();

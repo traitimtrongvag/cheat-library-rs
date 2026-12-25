@@ -10,6 +10,7 @@ pub mod includes;
 mod integration;
 mod menu;
 mod remap;
+mod unity_input;
 
 use android_logger::Config;
 use log::LevelFilter;
