@@ -4,12 +4,14 @@ use std::ffi::{c_void, CString};
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 const MAX_PENDING_COMMITTED_TEXT_BYTES: usize = 64 * 1024;
 const MAX_PENDING_ANDROID_KEY_EVENTS: usize = 256;
 static PENDING_COMMITTED_TEXT: Mutex<String> = Mutex::new(String::new());
 static PENDING_ANDROID_KEY_EVENTS: Mutex<VecDeque<AndroidKeyEvent>> = Mutex::new(VecDeque::new());
+static UNITY_INPUT_WANTS_CAPTURE_MOUSE: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AndroidInputError {
@@ -141,6 +143,10 @@ pub fn handle_input_event(event: AndroidInputEvent<'_>) -> Result<bool, AndroidI
     decode_backend_result(result)
 }
 
+pub(crate) fn is_android_key_code_supported(key_code: i32) -> bool {
+    unsafe { ffi::ImGui_AndroidIsKeyCodeSupported(key_code) }
+}
+
 pub(crate) fn queue_android_key_event(
     key_code: i32,
     scan_code: i32,
@@ -170,6 +176,21 @@ pub(crate) fn queue_android_key_event(
         meta_state,
     });
     Ok(())
+}
+
+pub(crate) fn publish_unity_input_capture() {
+    UNITY_INPUT_WANTS_CAPTURE_MOUSE.store(
+        unsafe { ffi::ImGui_AndroidUnityInputWantsCaptureMouse() },
+        Ordering::Release,
+    );
+}
+
+pub(crate) fn unity_input_wants_capture_mouse() -> bool {
+    UNITY_INPUT_WANTS_CAPTURE_MOUSE.load(Ordering::Acquire)
+}
+
+pub(crate) fn clear_unity_input_capture() {
+    UNITY_INPUT_WANTS_CAPTURE_MOUSE.store(false, Ordering::Release);
 }
 
 pub(crate) fn drain_android_key_events() -> Result<(), AndroidInputError> {

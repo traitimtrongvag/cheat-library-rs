@@ -35,6 +35,7 @@ pub(crate) fn reset_frame_state() {
     TEXT_INPUT_REQUESTED.store(false, Ordering::Release);
     super::platform::android::clear_committed_text();
     super::platform::android::clear_pending_android_key_events();
+    super::platform::android::clear_unity_input_capture();
 }
 
 pub fn wants_text_input() -> bool {
@@ -110,6 +111,7 @@ fn render_frame() -> Result<(), ImGuiFrameError> {
         return Err(ImGuiFrameError::RenderFailed);
     }
     publish_text_input_request();
+    super::platform::android::publish_unity_input_capture();
     FRAME_ACTIVE.store(false, Ordering::Relaxed);
     if !unsafe { ffi::ImGui_RenderDrawData() } {
         return Err(ImGuiFrameError::RenderFailed);

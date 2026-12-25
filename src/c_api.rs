@@ -247,6 +247,9 @@ unsafe fn queue_native_android_input_event(event: *mut c_void) -> i32 {
     match unsafe { AInputEvent_getType(event) } {
         AINPUT_EVENT_TYPE_KEY => {
             let key_code = unsafe { AKeyEvent_getKeyCode(event) };
+            if !crate::imgui_api::platform::android::is_android_key_code_supported(key_code) {
+                return STATUS_INPUT_IGNORED;
+            }
             let scan_code = unsafe { AKeyEvent_getScanCode(event) };
             let action = unsafe { AKeyEvent_getAction(event) };
             let meta_state = unsafe { AKeyEvent_getMetaState(event) };

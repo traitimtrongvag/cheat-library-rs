@@ -130,6 +130,11 @@ static ImGuiKey ImGui_ImplAndroid_KeyCodeToImGuiKey(int32_t key_code)
     }
 }
 
+bool ImGui_ImplAndroid_IsKeyCodeSupported(int32_t key_code)
+{
+    return ImGui_ImplAndroid_KeyCodeToImGuiKey(key_code) != ImGuiKey_None;
+}
+
 int32_t ImGui_ImplAndroid_HandleKeyEvent(
     int32_t event_key_code,
     int32_t event_scan_code,
@@ -139,21 +144,20 @@ int32_t ImGui_ImplAndroid_HandleKeyEvent(
     if (ImGui::GetCurrentContext() == nullptr)
         return 0;
 
+    if (event_action != AKEY_EVENT_ACTION_DOWN && event_action != AKEY_EVENT_ACTION_UP)
+        return 0;
+
+    ImGuiKey key = ImGui_ImplAndroid_KeyCodeToImGuiKey(event_key_code);
+    if (key == ImGuiKey_None)
+        return 0;
+
     ImGuiIO& io = ImGui::GetIO();
     io.AddKeyEvent(ImGuiMod_Ctrl,  (event_meta_state & AMETA_CTRL_ON)  != 0);
     io.AddKeyEvent(ImGuiMod_Shift, (event_meta_state & AMETA_SHIFT_ON) != 0);
     io.AddKeyEvent(ImGuiMod_Alt,   (event_meta_state & AMETA_ALT_ON)   != 0);
     io.AddKeyEvent(ImGuiMod_Super, (event_meta_state & AMETA_META_ON)  != 0);
-
-    if (event_action != AKEY_EVENT_ACTION_DOWN && event_action != AKEY_EVENT_ACTION_UP)
-        return 0;
-
-    ImGuiKey key = ImGui_ImplAndroid_KeyCodeToImGuiKey(event_key_code);
-    if (key != ImGuiKey_None)
-    {
-        io.AddKeyEvent(key, event_action == AKEY_EVENT_ACTION_DOWN);
-        io.SetKeyEventNativeData(key, event_key_code, event_scan_code);
-    }
+    io.AddKeyEvent(key, event_action == AKEY_EVENT_ACTION_DOWN);
+    io.SetKeyEventNativeData(key, event_key_code, event_scan_code);
     return 1;
 }
 

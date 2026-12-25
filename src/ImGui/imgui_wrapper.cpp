@@ -400,6 +400,10 @@ extern "C" int32_t ImGui_AndroidHandleInputEvent(void* input_event) {
     return ImGui_ImplAndroid_HandleInputEvent(static_cast<AInputEvent*>(input_event));
 }
 
+extern "C" bool ImGui_AndroidIsKeyCodeSupported(int32_t key_code) {
+    return ImGui_ImplAndroid_IsKeyCodeSupported(key_code);
+}
+
 extern "C" bool ImGui_AndroidQueueKeyEvent(
     int32_t key_code, int32_t scan_code, int32_t action, int32_t meta_state) {
     if (ImGui::GetCurrentContext() == nullptr || !g_android_initialized ||
@@ -468,41 +472,6 @@ extern "C" bool ImGui_AndroidQueueTouchEvent(int32_t action, float x, float y) {
 extern "C" bool ImGui_AndroidUnityInputWantsCaptureMouse() {
     return ImGui::GetCurrentContext() != nullptr &&
            ImGui::GetIO().WantCaptureMouse;
-}
-
-extern "C" bool ImGui_AndroidUnityInputBeginTouch() {
-    if (ImGui::GetCurrentContext() == nullptr) {
-        return false;
-    }
-    ImGui::GetIO().AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
-    return true;
-}
-
-extern "C" bool ImGui_AndroidUnityInputTouchEvent(
-    int32_t phase, float x, float unity_y) {
-    if (ImGui::GetCurrentContext() == nullptr) {
-        return false;
-    }
-
-    ImGuiIO& io = ImGui::GetIO();
-    const float y = io.DisplaySize.y - unity_y;
-    switch (phase) {
-        case 0:
-            io.AddMousePosEvent(x, y);
-            io.AddMouseButtonEvent(0, true);
-            break;
-        case 1:
-            io.AddMousePosEvent(x, y);
-            break;
-        case 3:
-            io.AddMousePosEvent(x, y);
-            io.AddMouseButtonEvent(0, false);
-            io.AddMousePosEvent(-1.0f, -1.0f);
-            break;
-        default:
-            break;
-    }
-    return io.WantCaptureMouse;
 }
 
 extern "C" bool ImGui_Render() {

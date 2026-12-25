@@ -38,6 +38,10 @@ static SURFACE_SIZE_WARNING_LOGGED: AtomicBool = AtomicBool::new(false);
 static EGL_SWAP_FIRST_CALL_LOGGED: AtomicBool = AtomicBool::new(false);
 static LIBRARY_HANDLES: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
 
+pub(crate) fn surface_height() -> i32 {
+    SURFACE_HEIGHT.load(Ordering::Acquire)
+}
+
 type GetWidthFn = unsafe extern "C" fn(*mut c_void) -> i32;
 type GetHeightFn = unsafe extern "C" fn(*mut c_void) -> i32;
 type EglSwapBuffersFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> u32;

@@ -59,24 +59,9 @@ pub(crate) fn initialize_logo_texture() -> bool {
     const WIDTH: i32 = 370;
     const HEIGHT: i32 = 376;
     let pixels = include_bytes!("imgui_api/assets/logo.rgba");
-    unsafe {
-        ffi::ImGui_SetLogoTextureRGBA(
-            pixels.as_ptr(),
-            pixels.len(),
-            WIDTH,
-            HEIGHT,
-        )
-    }
+    unsafe { ffi::ImGui_SetLogoTextureRGBA(pixels.as_ptr(), pixels.len(), WIDTH, HEIGHT) }
 }
 
 pub(crate) fn unity_input_wants_capture_mouse() -> bool {
-    unsafe { ffi::ImGui_AndroidUnityInputWantsCaptureMouse() }
-}
-
-pub(crate) fn begin_unity_touch() -> bool {
-    unsafe { ffi::ImGui_AndroidUnityInputBeginTouch() }
-}
-
-pub(crate) fn process_unity_touch(phase: i32, x: f32, unity_y: f32) -> bool {
-    unsafe { ffi::ImGui_AndroidUnityInputTouchEvent(phase, x, unity_y) }
+    platform::android::unity_input_wants_capture_mouse()
 }
