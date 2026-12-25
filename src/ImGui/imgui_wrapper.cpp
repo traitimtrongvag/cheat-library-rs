@@ -400,6 +400,16 @@ extern "C" int32_t ImGui_AndroidHandleInputEvent(void* input_event) {
     return ImGui_ImplAndroid_HandleInputEvent(static_cast<AInputEvent*>(input_event));
 }
 
+extern "C" bool ImGui_AndroidQueueKeyEvent(
+    int32_t key_code, int32_t scan_code, int32_t action, int32_t meta_state) {
+    if (ImGui::GetCurrentContext() == nullptr || !g_android_initialized ||
+        g_frame_active) {
+        return false;
+    }
+    return ImGui_ImplAndroid_HandleKeyEvent(
+        key_code, scan_code, action, meta_state) != 0;
+}
+
 extern "C" bool ImGui_AndroidQueueCommittedText(const char* utf8_text) {
     if (ImGui::GetCurrentContext() == nullptr || !g_android_initialized ||
         g_frame_active || utf8_text == nullptr) {
@@ -442,6 +452,8 @@ extern "C" bool ImGui_AndroidQueueTouchEvent(int32_t action, float x, float y) {
         case 2:
             io.AddMousePosEvent(x, y);
             io.AddMouseButtonEvent(0, false);
+            io.AddMousePosEvent(-std::numeric_limits<float>::max(),
+                                -std::numeric_limits<float>::max());
             return true;
         case 3:
             io.AddMouseButtonEvent(0, false);

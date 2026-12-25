@@ -49,7 +49,7 @@ and draw surface match the swap, then:
 1. defers initialization until a display, context, draw surface, and dimensions
    are valid;
 2. initializes ImGui on the EGL render thread if needed;
-3. drains queued touch events;
+3. drains queued touch and keyboard events;
 4. builds and draws one ImGui frame;
 5. calls the original `eglSwapBuffers`.
 
@@ -77,8 +77,10 @@ ownership through dragging and releases on `UP` or `CANCEL`. Events are queued
 from the caller's thread and processed on the EGL thread before the next frame.
 Coordinates must match the ImGui display's pixel dimensions and origin.
 
-The bundled menu is a sample overlay: its option pages are placeholders, and
-its save/delete controls only change in-memory demo state.
+The bundled menu is a generic sample overlay. Its first five tabs show ten
+checkbox examples backed by the menu configuration; the Settings tab contains
+the built-in menu options, and About displays the host application's package
+and version.
 
 ## Typical app setup
 

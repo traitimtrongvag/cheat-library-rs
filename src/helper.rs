@@ -81,6 +81,10 @@ pub fn get_media_volume() -> Result<i32, String> {
     read_media_volume()
 }
 
+pub(crate) fn game_package_info() -> Result<crate::includes::AndroidPackageInfo, String> {
+    crate::includes::get_android_package_info()
+}
+
 fn read_media_volume_with_env(env: &mut JNIEnv<'_>) -> Result<i32, String> {
     let result = env.with_local_frame(16, |env| -> jni::errors::Result<Option<i32>> {
         let activity_thread = env.find_class("android/app/ActivityThread")?;

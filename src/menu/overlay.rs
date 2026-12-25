@@ -3,6 +3,9 @@ use crate::imgui_api::{
     style, theme, Context, ImGuiInitError, Theme,
 };
 
+const MENU_FONT_SCALE: f32 = 2.0;
+const MENU_WIDGET_SCALE: f32 = 3.0;
+
 struct Overlay {
     context: Context,
     icon_font: FontId,
@@ -44,8 +47,9 @@ pub(crate) fn configure_context(density: f32) -> Result<(FontId, f32), ImGuiInit
     if !crate::imgui_api::disable_ini_persistence() {
         return Err(ImGuiInitError::StyleInitializationFailed);
     }
-    font::set_font_global_scale(scale).map_err(|_| ImGuiInitError::StyleInitializationFailed)?;
-    if !style::scale_all_sizes(scale) {
+    font::set_font_global_scale(scale * MENU_FONT_SCALE)
+        .map_err(|_| ImGuiInitError::StyleInitializationFailed)?;
+    if !style::scale_all_sizes(scale * MENU_WIDGET_SCALE) {
         return Err(ImGuiInitError::StyleInitializationFailed);
     }
 

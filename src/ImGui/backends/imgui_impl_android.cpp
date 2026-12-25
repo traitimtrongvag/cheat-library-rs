@@ -10,6 +10,7 @@
 #include <android/input.h>
 #include <android/keycodes.h>
 #include <android/log.h>
+#include <limits>
 
 static double                                   g_Time = 0.0;
 static ANativeWindow*                           g_Window;
@@ -129,6 +130,33 @@ static ImGuiKey ImGui_ImplAndroid_KeyCodeToImGuiKey(int32_t key_code)
     }
 }
 
+int32_t ImGui_ImplAndroid_HandleKeyEvent(
+    int32_t event_key_code,
+    int32_t event_scan_code,
+    int32_t event_action,
+    int32_t event_meta_state)
+{
+    if (ImGui::GetCurrentContext() == nullptr)
+        return 0;
+
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiMod_Ctrl,  (event_meta_state & AMETA_CTRL_ON)  != 0);
+    io.AddKeyEvent(ImGuiMod_Shift, (event_meta_state & AMETA_SHIFT_ON) != 0);
+    io.AddKeyEvent(ImGuiMod_Alt,   (event_meta_state & AMETA_ALT_ON)   != 0);
+    io.AddKeyEvent(ImGuiMod_Super, (event_meta_state & AMETA_META_ON)  != 0);
+
+    if (event_action != AKEY_EVENT_ACTION_DOWN && event_action != AKEY_EVENT_ACTION_UP)
+        return 0;
+
+    ImGuiKey key = ImGui_ImplAndroid_KeyCodeToImGuiKey(event_key_code);
+    if (key != ImGuiKey_None)
+    {
+        io.AddKeyEvent(key, event_action == AKEY_EVENT_ACTION_DOWN);
+        io.SetKeyEventNativeData(key, event_key_code, event_scan_code);
+    }
+    return 1;
+}
+
 int32_t ImGui_ImplAndroid_HandleInputEvent(AInputEvent* input_event)
 {
     ImGuiIO& io = ImGui::GetIO();
@@ -142,29 +170,8 @@ int32_t ImGui_ImplAndroid_HandleInputEvent(AInputEvent* input_event)
         int32_t event_action = AKeyEvent_getAction(input_event);
         int32_t event_meta_state = AKeyEvent_getMetaState(input_event);
 
-        io.AddKeyEvent(ImGuiMod_Ctrl,  (event_meta_state & AMETA_CTRL_ON)  != 0);
-        io.AddKeyEvent(ImGuiMod_Shift, (event_meta_state & AMETA_SHIFT_ON) != 0);
-        io.AddKeyEvent(ImGuiMod_Alt,   (event_meta_state & AMETA_ALT_ON)   != 0);
-        io.AddKeyEvent(ImGuiMod_Super, (event_meta_state & AMETA_META_ON)  != 0);
-
-        switch (event_action)
-        {
-        case AKEY_EVENT_ACTION_DOWN:
-        case AKEY_EVENT_ACTION_UP:
-        {
-            ImGuiKey key = ImGui_ImplAndroid_KeyCodeToImGuiKey(event_key_code);
-            if (key != ImGuiKey_None && (event_action == AKEY_EVENT_ACTION_DOWN || event_action == AKEY_EVENT_ACTION_UP))
-            {
-                io.AddKeyEvent(key, event_action == AKEY_EVENT_ACTION_DOWN);
-                io.SetKeyEventNativeData(key, event_key_code, event_scan_code);
-            }
-
-            break;
-        }
-        default:
-            break;
-        }
-        break;
+        return ImGui_ImplAndroid_HandleKeyEvent(
+            event_key_code, event_scan_code, event_action, event_meta_state);
     }
     case AINPUT_EVENT_TYPE_MOTION:
     {
@@ -204,6 +211,9 @@ int32_t ImGui_ImplAndroid_HandleInputEvent(AInputEvent* input_event)
             {
                 io.AddMousePosEvent(AMotionEvent_getX(input_event, event_pointer_index), AMotionEvent_getY(input_event, event_pointer_index));
                 io.AddMouseButtonEvent(0, event_action == AMOTION_EVENT_ACTION_DOWN);
+                if (event_action == AMOTION_EVENT_ACTION_UP)
+                    io.AddMousePosEvent(-std::numeric_limits<float>::max(),
+                                        -std::numeric_limits<float>::max());
             }
             break;
         case AMOTION_EVENT_ACTION_BUTTON_PRESS:
@@ -269,7 +279,7 @@ void ImGui_ImplAndroid_NewFrame(int width, int height)
 
     io.DisplaySize = ImVec2((float)window_width, (float)window_height);
     if (window_width > 0 && window_height > 0)
-        io.DisplayFramebufferScale = ImVec2((float)display_width / window_width, (float)display_height / window_height);
+        io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
 
     struct timespec current_timespec;
     clock_gettime(CLOCK_MONOTONIC, &current_timespec);

@@ -1,4 +1,5 @@
 use super::super::{context, ffi};
+use std::collections::VecDeque;
 use std::ffi::{c_void, CString};
 use std::marker::PhantomData;
 use std::ptr::NonNull;
@@ -6,7 +7,9 @@ use std::rc::Rc;
 use std::sync::Mutex;
 
 const MAX_PENDING_COMMITTED_TEXT_BYTES: usize = 64 * 1024;
+const MAX_PENDING_ANDROID_KEY_EVENTS: usize = 256;
 static PENDING_COMMITTED_TEXT: Mutex<String> = Mutex::new(String::new());
+static PENDING_ANDROID_KEY_EVENTS: Mutex<VecDeque<AndroidKeyEvent>> = Mutex::new(VecDeque::new());
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AndroidInputError {
@@ -20,6 +23,8 @@ pub enum AndroidInputError {
     ActivePointerMissing,
     InvalidText,
     TextQueueFull,
+    InvalidKeyEvent,
+    InputQueueFull,
 }
 
 impl std::fmt::Display for AndroidInputError {
@@ -97,6 +102,14 @@ pub struct AndroidInputEvent<'event> {
     _thread_bound: PhantomData<Rc<()>>,
 }
 
+#[derive(Clone, Copy)]
+struct AndroidKeyEvent {
+    key_code: i32,
+    scan_code: i32,
+    action: i32,
+    meta_state: i32,
+}
+
 impl<'event> AndroidInputEvent<'event> {
     /// Wraps a borrowed Android NDK `AInputEvent` without exposing its type to the UI API.
     ///
@@ -126,6 +139,71 @@ pub fn handle_input_event(event: AndroidInputEvent<'_>) -> Result<bool, AndroidI
     }
     let result = unsafe { ffi::ImGui_AndroidHandleInputEvent(event.raw.as_ptr()) };
     decode_backend_result(result)
+}
+
+pub(crate) fn queue_android_key_event(
+    key_code: i32,
+    scan_code: i32,
+    action: i32,
+    meta_state: i32,
+) -> Result<(), AndroidInputError> {
+    if key_code < 0 || !matches!(action, 0 | 1) {
+        return Err(AndroidInputError::InvalidKeyEvent);
+    }
+    if !context::is_active() {
+        return Err(AndroidInputError::ContextUnavailable);
+    }
+
+    let mut pending = PENDING_ANDROID_KEY_EVENTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !context::is_active() {
+        return Err(AndroidInputError::ContextUnavailable);
+    }
+    if pending.len() >= MAX_PENDING_ANDROID_KEY_EVENTS {
+        return Err(AndroidInputError::InputQueueFull);
+    }
+    pending.push_back(AndroidKeyEvent {
+        key_code,
+        scan_code,
+        action,
+        meta_state,
+    });
+    Ok(())
+}
+
+pub(crate) fn drain_android_key_events() -> Result<(), AndroidInputError> {
+    if let Some(error) =
+        input_state_error(context::is_active(), super::super::frame::is_frame_active())
+    {
+        return Err(error);
+    }
+
+    let events: Vec<_> = PENDING_ANDROID_KEY_EVENTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .drain(..)
+        .collect();
+    for event in events {
+        if !unsafe {
+            ffi::ImGui_AndroidQueueKeyEvent(
+                event.key_code,
+                event.scan_code,
+                event.action,
+                event.meta_state,
+            )
+        } {
+            return Err(AndroidInputError::NativeFailure);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn clear_pending_android_key_events() {
+    PENDING_ANDROID_KEY_EVENTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
 }
 
 /// Queues UTF-8 text committed by the host IME for delivery before the next

@@ -24,6 +24,7 @@ bool ImGui_FontSetGlobalScale(float scale);
 bool ImGui_FontPush(int font_id);
 bool ImGui_FontPop();
 int32_t ImGui_AndroidHandleInputEvent(void* input_event);
+bool ImGui_AndroidQueueKeyEvent(int32_t key_code, int32_t scan_code, int32_t action, int32_t meta_state);
 bool ImGui_AndroidQueueCommittedText(const char* utf8_text);
 bool ImGui_AndroidSetRustTouchInput(bool enabled);
 bool ImGui_AndroidQueueTouchEvent(int32_t action, float x, float y);

@@ -34,6 +34,7 @@ pub(crate) fn reset_frame_state() {
     FRAME_ACTIVE.store(false, Ordering::Relaxed);
     TEXT_INPUT_REQUESTED.store(false, Ordering::Release);
     super::platform::android::clear_committed_text();
+    super::platform::android::clear_pending_android_key_events();
 }
 
 pub fn wants_text_input() -> bool {
@@ -68,6 +69,9 @@ fn begin_frame(width: i32, height: i32) -> Result<(), ImGuiFrameError> {
     }
     if !unsafe { ffi::ImGui_AndroidNewFrame(width, height) } {
         return Err(ImGuiFrameError::PlatformNotReady);
+    }
+    if let Err(error) = super::platform::android::drain_android_key_events() {
+        log::warn!("Unable to deliver queued Android key events to ImGui: {error}");
     }
     if let Err(error) = super::platform::android::drain_committed_text() {
         log::warn!("Unable to deliver committed Android text to ImGui: {error}");
