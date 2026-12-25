@@ -451,7 +451,51 @@ fn draw_tab_contents(
     display: [f32; 2],
 ) -> Result<(), UiError> {
     match state.selected_tab {
-        1..=5 => draw_example_page(ui, state, state.selected_tab),
+        1 => {
+            let _ = ui.table("##split_table1", 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
+                let _ = ui.checkbox("Example 1", &mut state.examples[0])?;
+                ui.table_next_column()?;
+                let _ = ui.checkbox("Example 2", &mut state.examples[1])?;
+                Ok(())
+            })?;
+            Ok(())
+        }
+        2 => {
+            let _ = ui.table("##split_table2", 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
+                let _ = ui.checkbox("Example 3", &mut state.examples[2])?;
+                ui.table_next_column()?;
+                let _ = ui.checkbox("Example 4", &mut state.examples[3])?;
+                Ok(())
+            })?;
+            Ok(())
+        }
+        3 => {
+            let _ = ui.table("##split_table3", 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
+                let _ = ui.checkbox("Example 5", &mut state.examples[4])?;
+                ui.table_next_column()?;
+                let _ = ui.checkbox("Example 6", &mut state.examples[5])?;
+                Ok(())
+            })?;
+            Ok(())
+        }
+        4 => {
+            let _ = ui.table("##split_table4", 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
+                let _ = ui.checkbox("Example 7", &mut state.examples[6])?;
+                ui.table_next_column()?;
+                let _ = ui.checkbox("Example 8", &mut state.examples[7])?;
+                Ok(())
+            })?;
+            Ok(())
+        }
+        5 => {
+            let _ = ui.table("##split_table5", 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
+                let _ = ui.checkbox("Example 9", &mut state.examples[8])?;
+                ui.table_next_column()?;
+                let _ = ui.checkbox("Example 10", &mut state.examples[9])?;
+                Ok(())
+            })?;
+            Ok(())
+        }
         6 => draw_settings(ui, state, menu_width, display),
         7 => {
             let package_info = state.game_package_info.get_or_insert_with(|| {
@@ -477,18 +521,6 @@ fn draw_tab_contents(
         }
         _ => Ok(()),
     }
-}
-
-fn draw_example_page(ui: &mut Ui<'_>, state: &mut MenuState, tab: usize) -> Result<(), UiError> {
-    let first = (tab - 1) * 2;
-    let table_id = format!("##split_table{tab}");
-    let _ = ui.table(&table_id, 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
-        let _ = ui.checkbox(&format!("Example {}", first + 1), &mut state.examples[first])?;
-        ui.table_next_column()?;
-        let _ = ui.checkbox(&format!("Example {}", first + 2), &mut state.examples[first + 1])?;
-        Ok(())
-    })?;
-    Ok(())
 }
 
 fn draw_settings(
