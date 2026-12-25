@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 use crate::includes::il2cpp_sdk::quaternion;
-use crate::includes::il2cpp_sdk::vector3::Vector3;
 use crate::includes::il2cpp_sdk::quaternion::Quaternion;
+use crate::includes::il2cpp_sdk::vector3::Vector3;
 use std::ffi::c_void;
 
 #[repr(C)]
@@ -12,27 +12,96 @@ pub struct MonoString {
     pub chars: [u16; 0], // Flexible array member
 }
 
-impl MonoString {
-    pub fn get_string(&self) -> String {
-        if self.length <= 0 {
-            return String::new();
-        }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MonoStringError {
+    NegativeLength(i32),
+    CapacityExceeded { required: usize, capacity: usize },
+    LengthOverflow,
+}
 
-        unsafe {
-            let ptr = self.chars.as_ptr();
-            let slice = std::slice::from_raw_parts(ptr, self.length as usize);
-            String::from_utf16_lossy(slice)
+impl std::fmt::Display for MonoStringError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NegativeLength(length) => write!(formatter, "invalid MonoString length {length}"),
+            Self::CapacityExceeded { required, capacity } => write!(
+                formatter,
+                "MonoString needs {required} UTF-16 units but capacity is {capacity}"
+            ),
+            Self::LengthOverflow => formatter.write_str("MonoString length exceeds supported size"),
         }
     }
+}
 
-    pub fn set(&mut self, s: &str) {
+impl std::error::Error for MonoStringError {}
+
+fn validate_mono_string_length(length: usize) -> Result<(), MonoStringError> {
+    if length > (isize::MAX as usize) / std::mem::size_of::<u16>() {
+        return Err(MonoStringError::LengthOverflow);
+    }
+    Ok(())
+}
+
+impl MonoString {
+    /// Reads the string after the caller verifies the flexible-tail allocation.
+    ///
+    /// # Safety
+    ///
+    /// `capacity` must not exceed the number of initialized `u16` elements
+    /// allocated after this header, and this `MonoString` must remain valid for
+    /// the duration of the read. The runtime object does not store its
+    /// allocation capacity, so it cannot be checked here.
+    pub unsafe fn get_string_with_capacity(
+        &self,
+        capacity: usize,
+    ) -> Result<String, MonoStringError> {
+        if self.length < 0 {
+            return Err(MonoStringError::NegativeLength(self.length));
+        }
+        let length = usize::try_from(self.length).map_err(|_| MonoStringError::LengthOverflow)?;
+        if length > capacity {
+            return Err(MonoStringError::CapacityExceeded {
+                required: length,
+                capacity,
+            });
+        }
+        validate_mono_string_length(length)?;
+        if length == 0 {
+            return Ok(String::new());
+        }
+        let slice = std::slice::from_raw_parts(self.chars.as_ptr(), length);
+        Ok(String::from_utf16_lossy(slice))
+    }
+
+    /// Replaces the string after the caller verifies the writable tail size.
+    ///
+    /// # Safety
+    ///
+    /// `capacity` must not exceed the number of writable `u16` elements
+    /// allocated after this header. The caller must have exclusive access to
+    /// the entire allocation and ensure that no runtime reader is using it.
+    /// The runtime object does not store its allocation capacity, so it cannot
+    /// be checked here.
+    pub unsafe fn set_with_capacity(
+        &mut self,
+        s: &str,
+        capacity: usize,
+    ) -> Result<(), MonoStringError> {
         let utf16: Vec<u16> = s.encode_utf16().collect();
-        self.length = utf16.len() as i32;
+        let length = i32::try_from(utf16.len()).map_err(|_| MonoStringError::LengthOverflow)?;
+        if utf16.len() > capacity {
+            return Err(MonoStringError::CapacityExceeded {
+                required: utf16.len(),
+                capacity,
+            });
+        }
+        validate_mono_string_length(utf16.len())?;
 
-        unsafe {
+        if !utf16.is_empty() {
             let chars_ptr = self.chars.as_mut_ptr();
             std::ptr::copy_nonoverlapping(utf16.as_ptr(), chars_ptr, utf16.len());
         }
+        self.length = length;
+        Ok(())
     }
 
     pub fn get_chars(&self) -> *const u16 {
@@ -58,6 +127,10 @@ impl<T> MonoArray<T> {
         self.max_length
     }
 
+    pub fn try_get_length(&self) -> Option<usize> {
+        usize::try_from(self.max_length).ok()
+    }
+
     pub fn get_pointer(&self) -> *const T {
         self.vector.as_ptr()
     }
@@ -77,13 +150,17 @@ pub struct MonoList<T> {
 }
 
 impl<T> MonoList<T> {
-    pub fn get_items(&self) -> *const T {
-        unsafe {
-            if self.items.is_null() {
-                std::ptr::null()
-            } else {
-                (*self.items).get_pointer()
-            }
+    /// Returns the item buffer from the runtime-owned array.
+    ///
+    /// # Safety
+    ///
+    /// `items` must point to a valid `MonoArray<T>` that remains alive while
+    /// the returned pointer is used.
+    pub unsafe fn get_items(&self) -> *const T {
+        if self.items.is_null() {
+            std::ptr::null()
+        } else {
+            (*self.items).get_pointer()
         }
     }
 
@@ -106,23 +183,31 @@ pub struct MonoDictionary<K, V> {
 }
 
 impl<K, V> MonoDictionary<K, V> {
-    pub fn get_keys(&self) -> *const K {
-        unsafe {
-            if self.keys.is_null() {
-                std::ptr::null()
-            } else {
-                (*self.keys).get_pointer()
-            }
+    /// Returns the key buffer from the runtime-owned array.
+    ///
+    /// # Safety
+    ///
+    /// `keys` must point to a valid `MonoArray<K>` that remains alive while
+    /// the returned pointer is used.
+    pub unsafe fn get_keys(&self) -> *const K {
+        if self.keys.is_null() {
+            std::ptr::null()
+        } else {
+            (*self.keys).get_pointer()
         }
     }
 
-    pub fn get_values(&self) -> *const V {
-        unsafe {
-            if self.values.is_null() {
-                std::ptr::null()
-            } else {
-                (*self.values).get_pointer()
-            }
+    /// Returns the value buffer from the runtime-owned array.
+    ///
+    /// # Safety
+    ///
+    /// `values` must point to a valid `MonoArray<V>` that remains alive while
+    /// the returned pointer is used.
+    pub unsafe fn get_values(&self) -> *const V {
+        if self.values.is_null() {
+            std::ptr::null()
+        } else {
+            (*self.values).get_pointer()
         }
     }
 
@@ -132,14 +217,10 @@ impl<K, V> MonoDictionary<K, V> {
 }
 
 pub fn normalize_angle(angle: f32) -> f32 {
-    let mut a = angle;
-    while a > 360.0 {
-        a -= 360.0;
+    if !angle.is_finite() {
+        return 0.0;
     }
-    while a < 0.0 {
-        a += 360.0;
-    }
-    a
+    angle.rem_euclid(360.0)
 }
 
 pub fn normalize_angles(angles: Vector3) -> Vector3 {
@@ -184,64 +265,214 @@ pub fn to_euler_rad(q: Quaternion) -> Vector3 {
     normalize_angles(v * quaternion::RAD2DEG)
 }
 
-pub fn get_rotation_to_location(target_location: Vector3, y_bias: f32, my_loc: Vector3) -> Quaternion {
+pub fn get_rotation_to_location(
+    target_location: Vector3,
+    y_bias: f32,
+    my_loc: Vector3,
+) -> Quaternion {
     Quaternion::look_rotation(
         (target_location + Vector3::new(0.0, y_bias, 0.0)) - my_loc,
         Vector3::new(0.0, 1.0, 0.0),
     )
 }
 
-#[repr(C)]
-union IntFloat {
-    i: i32,
-    f: f32,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObscuredValueError {
+    NullAddress,
+    AddressOverflow,
+    MisalignedAddress,
 }
 
-pub fn get_obscured_int_value(location: usize) -> i32 {
-    unsafe {
-        let crypto_key = *(location as *const i32);
-        let obfuscated_value = *((location + 0x4) as *const i32);
-        obfuscated_value ^ crypto_key
+impl std::fmt::Display for ObscuredValueError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::NullAddress => "obscured value address is null",
+            Self::AddressOverflow => "obscured value address overflow",
+            Self::MisalignedAddress => "obscured value address is not i32-aligned",
+        })
     }
 }
 
-pub fn get_obscured_bool_value(location: usize) -> bool {
-    unsafe {
-        let crypto_key = *((location + 0x8) as *const i32);
-        let obfuscated_value = *((location + 0xC) as *const i32);
-        (obfuscated_value ^ crypto_key) != 0
+impl std::error::Error for ObscuredValueError {}
+
+fn obscured_value_ptr(location: usize, offset: usize) -> Result<*mut i32, ObscuredValueError> {
+    if location == 0 {
+        return Err(ObscuredValueError::NullAddress);
     }
+    let address = location
+        .checked_add(offset)
+        .ok_or(ObscuredValueError::AddressOverflow)?;
+    if address % std::mem::align_of::<i32>() != 0 {
+        return Err(ObscuredValueError::MisalignedAddress);
+    }
+    Ok(address as *mut i32)
 }
 
-pub fn set_obscured_int_value(location: usize, value: i32) {
-    unsafe {
-        let crypto_key = *(location as *const i32);
-        *((location + 0x4) as *mut i32) = value ^ crypto_key;
-    }
+/// Reads an obscured integer from a caller-owned runtime object.
+///
+/// # Safety
+///
+/// `location` must point to a live, readable ObscuredInt-compatible object
+/// containing aligned `i32` values at offsets 0 and 4.
+pub unsafe fn get_obscured_int_value(location: usize) -> Result<i32, ObscuredValueError> {
+    let key = std::ptr::read(obscured_value_ptr(location, 0)?);
+    let value = std::ptr::read(obscured_value_ptr(location, 4)?);
+    Ok(value ^ key)
 }
 
-pub fn get_obscured_float_value(location: usize) -> f32 {
-    unsafe {
-        let crypto_key = *(location as *const i32);
-        let obfuscated_value = *((location + 0x4) as *const i32);
-
-        let int_val = obfuscated_value ^ crypto_key;
-        let if_union = IntFloat { i: int_val };
-        if_union.f
-    }
+/// Reads an obscured boolean from a caller-owned runtime object.
+///
+/// # Safety
+///
+/// `location` must point to a live, readable ObscuredBool-compatible object
+/// containing aligned `i32` values at offsets 8 and 12.
+pub unsafe fn get_obscured_bool_value(location: usize) -> Result<bool, ObscuredValueError> {
+    let key = std::ptr::read(obscured_value_ptr(location, 8)?);
+    let value = std::ptr::read(obscured_value_ptr(location, 12)?);
+    Ok((value ^ key) != 0)
 }
 
-pub fn set_obscured_float_value(location: usize, value: f32) {
-    unsafe {
-        let crypto_key = *(location as *const i32);
+/// Writes an obscured integer to a caller-owned runtime object.
+///
+/// # Safety
+///
+/// `location` must point to a live, exclusively writable ObscuredInt-compatible
+/// object containing aligned `i32` values at offsets 0 and 4.
+pub unsafe fn set_obscured_int_value(
+    location: usize,
+    value: i32,
+) -> Result<(), ObscuredValueError> {
+    let key = std::ptr::read(obscured_value_ptr(location, 0)?);
+    std::ptr::write(obscured_value_ptr(location, 4)?, value ^ key);
+    Ok(())
+}
 
-        let if_union = IntFloat { f: value };
-        let int_representation = if_union.i;
+/// Reads an obscured float from a caller-owned runtime object.
+///
+/// # Safety
+///
+/// `location` must point to a live, readable ObscuredFloat-compatible object
+/// containing aligned `i32` values at offsets 0 and 4.
+pub unsafe fn get_obscured_float_value(location: usize) -> Result<f32, ObscuredValueError> {
+    let key = std::ptr::read(obscured_value_ptr(location, 0)?);
+    let value = std::ptr::read(obscured_value_ptr(location, 4)?);
+    Ok(f32::from_bits((value ^ key) as u32))
+}
 
-        let if_union2 = IntFloat {
-            i: int_representation ^ crypto_key,
+/// Writes an obscured float to a caller-owned runtime object.
+///
+/// # Safety
+///
+/// `location` must point to a live, exclusively writable ObscuredFloat-compatible
+/// object containing aligned `i32` values at offsets 0 and 4.
+pub unsafe fn set_obscured_float_value(
+    location: usize,
+    value: f32,
+) -> Result<(), ObscuredValueError> {
+    let key = std::ptr::read(obscured_value_ptr(location, 0)?);
+    std::ptr::write(
+        obscured_value_ptr(location, 4)?,
+        (value.to_bits() as i32) ^ key,
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[repr(C)]
+    struct MonoStringStorage {
+        klass: *mut c_void,
+        monitor: *mut c_void,
+        length: i32,
+        chars: [u16; 4],
+    }
+
+    #[test]
+    fn mono_string_checks_capacity_before_reading_or_writing() {
+        let mut storage = MonoStringStorage {
+            klass: std::ptr::null_mut(),
+            monitor: std::ptr::null_mut(),
+            length: 1,
+            chars: [b'x' as u16, 0, 0, 0],
         };
+        let string = unsafe { &mut *(&mut storage as *mut MonoStringStorage).cast::<MonoString>() };
 
-        *((location + 0x4) as *mut f32) = if_union2.f;
+        assert_eq!(
+            unsafe { string.set_with_capacity("five!", 4) },
+            Err(MonoStringError::CapacityExceeded {
+                required: 5,
+                capacity: 4
+            })
+        );
+        assert_eq!(string.length, 1);
+        assert_eq!(unsafe { *string.chars.as_ptr() }, b'x' as u16);
+
+        unsafe { string.set_with_capacity("A🦀", 4).unwrap() };
+        assert_eq!(
+            unsafe { string.get_string_with_capacity(4).unwrap() },
+            "A🦀"
+        );
+        assert_eq!(string.length, 3);
+    }
+
+    #[test]
+    fn mono_string_rejects_negative_lengths() {
+        let storage = MonoStringStorage {
+            klass: std::ptr::null_mut(),
+            monitor: std::ptr::null_mut(),
+            length: -1,
+            chars: [0; 4],
+        };
+        let string = unsafe { &*(&storage as *const MonoStringStorage).cast::<MonoString>() };
+        assert_eq!(
+            unsafe { string.get_string_with_capacity(4) },
+            Err(MonoStringError::NegativeLength(-1))
+        );
+    }
+
+    #[test]
+    fn mono_string_rejects_unrepresentable_slice_lengths() {
+        assert_eq!(
+            validate_mono_string_length(usize::MAX),
+            Err(MonoStringError::LengthOverflow)
+        );
+    }
+
+    #[test]
+    fn obscured_helpers_validate_address_shape_and_round_trip_values() {
+        unsafe {
+            assert_eq!(
+                get_obscured_int_value(0),
+                Err(ObscuredValueError::NullAddress)
+            );
+            assert_eq!(
+                get_obscured_int_value(1),
+                Err(ObscuredValueError::MisalignedAddress)
+            );
+        }
+        assert_eq!(
+            obscured_value_ptr(usize::MAX - 3, 4),
+            Err(ObscuredValueError::AddressOverflow)
+        );
+
+        let mut int_storage = [0x1234i32, 0];
+        let int_address = int_storage.as_mut_ptr() as usize;
+        unsafe {
+            set_obscured_int_value(int_address, -987).unwrap();
+            assert_eq!(get_obscured_int_value(int_address).unwrap(), -987);
+        }
+
+        let mut float_storage = [0x5678i32, 0];
+        let float_address = float_storage.as_mut_ptr() as usize;
+        unsafe {
+            set_obscured_float_value(float_address, -12.5).unwrap();
+            assert_eq!(get_obscured_float_value(float_address).unwrap(), -12.5);
+        }
+
+        let mut bool_storage = [0i32, 0, 0x55, 0x54];
+        let bool_address = bool_storage.as_mut_ptr() as usize;
+        assert!(unsafe { get_obscured_bool_value(bool_address).unwrap() });
     }
 }

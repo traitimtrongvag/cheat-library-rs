@@ -177,8 +177,8 @@ fn pop_font_inner() -> Result<(), FontError> {
 }
 
 pub fn register_default_fonts() -> Result<(FontId, FontId), FontError> {
-    let base_font = add_noto_mono_font(18.0, false)?;
-    let icon_font = add_font_awesome_7_solid(18.0, true)?;
+    let base_font = add_noto_mono_font(28.0, false)?;
+    let icon_font = add_font_awesome_7_solid(28.0, true)?;
     rebuild_font_atlas()?;
     Ok((base_font, icon_font))
 }

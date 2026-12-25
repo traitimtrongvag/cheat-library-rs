@@ -28,6 +28,8 @@ enum CheatLibraryRsStatus {
     CHEAT_LIBRARY_RS_OK = 0,
     CHEAT_LIBRARY_RS_TOUCH_CAPTURED = 1,
     CHEAT_LIBRARY_RS_TOUCH_PASSTHROUGH = 2,
+    CHEAT_LIBRARY_RS_INPUT_HANDLED = 3,
+    CHEAT_LIBRARY_RS_INPUT_IGNORED = 4,
     CHEAT_LIBRARY_RS_ERROR_INVALID_ARGUMENT = -1,
     CHEAT_LIBRARY_RS_ERROR_INITIALIZATION_FAILED = -2,
     CHEAT_LIBRARY_RS_ERROR_RENDER_UNAVAILABLE = -3,
@@ -76,6 +78,14 @@ int32_t cheat_library_rs_shutdown_imgui_overlay(void);
  * operation is rejected; this library does not toggle the keyboard itself.
  */
 int32_t cheat_library_rs_wants_text_input(void);
+
+/*
+ * Copy one borrowed Android NDK key or touch event into the ImGui input queue.
+ * Safe to call synchronously from Android's input thread; queued input is
+ * delivered on the EGL render thread before the next ImGui NewFrame.
+ * Returns INPUT_HANDLED, INPUT_IGNORED, a touch capture status, or an error.
+ */
+int32_t cheat_library_rs_handle_android_input_event(void *event);
 
 /*
  * Forward one Android MotionEvent action. `action` uses Android action values

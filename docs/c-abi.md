@@ -15,6 +15,8 @@ string. The other functions return one of these status values:
 | `0` | Operation succeeded |
 | `1` | Touch gesture captured by the overlay |
 | `2` | Touch should continue through the application |
+| `3` | Android input event handled |
+| `4` | Android input event ignored |
 | `-1` | Invalid argument |
 | `-2` | Library initialization failed |
 | `-3` | EGL/render operation unavailable |
@@ -31,6 +33,19 @@ The library also attempts generic asynchronous hook initialization from
 `JNI_OnLoad`. That callback's successful return only confirms startup was
 scheduled, not that hook installation finished. Use
 `cheat_library_rs_initialize()` when the caller needs a synchronous result.
+
+## Forwarding Android NDK events
+
+`cheat_library_rs_handle_android_input_event(void *event)` accepts a borrowed
+Android `AInputEvent` while it is valid. The host can call it synchronously
+from its Android input thread; the library copies key data into a bounded
+queue and delivers it before the next ImGui frame. Motion events are converted
+to normalized touch events and use the touch-capture statuses above. Unsupported
+events or events received before input is ready return `INPUT_IGNORED`.
+
+This function does not retain the `AInputEvent` pointer or install an Android
+input-dispatch hook. The host remains responsible for normal event dispatch
+when the overlay reports passthrough.
 
 ## Overlay calls
 
