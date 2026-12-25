@@ -10,7 +10,8 @@ const TAB_COUNT: usize = 7;
 const TAB_GAP: f32 = 3.0;
 const TAB_HEIGHT: f32 = 45.0;
 const ANIMATION_SPEED: f32 = 2.4;
-const MOD_AUTHOR: &str = "Modded by Your Name";
+const MOD_AUTHOR: &str = "Your Name";
+const IMGUI_TABLE_BORDERS_INNER_V: i32 = 1 << 9;
 const IMGUI_COL_BUTTON: i32 = 21;
 const IMGUI_COL_BUTTON_HOVERED: i32 = 22;
 const IMGUI_COL_BUTTON_ACTIVE: i32 = 23;
@@ -18,7 +19,6 @@ const IMGUI_STYLE_ALPHA: i32 = 0;
 const IMGUI_STYLE_FRAME_PADDING: i32 = 11;
 const IMGUI_STYLE_FRAME_ROUNDING: i32 = 12;
 const IMGUI_STYLE_ITEM_SPACING: i32 = 14;
-const IMGUI_TABLE_BORDERS_INNER_V: i32 = 1 << 9;
 const IMGUI_MOUSE_CURSOR_HAND: i32 = 7;
 const TAB_WINDOW_FLAGS: i32 =
     WINDOW_NO_TITLE_BAR | WINDOW_NO_RESIZE | WINDOW_NO_SCROLLBAR | WINDOW_NO_SCROLL_WITH_MOUSE;
@@ -74,6 +74,7 @@ struct MenuState {
     tab_animation: [f32; TAB_COUNT],
     click_wave: [f32; TAB_COUNT],
     examples: [bool; 10],
+    game_package_info: Option<Result<crate::includes::AndroidPackageInfo, String>>,
     volume_shortcut: bool,
     hide_icon: bool,
     profile_saved: bool,
@@ -95,6 +96,7 @@ impl Default for MenuState {
             tab_animation: [0.0; TAB_COUNT],
             click_wave: [0.0; TAB_COUNT],
             examples: [false; 10],
+            game_package_info: None,
             volume_shortcut: true,
             hide_icon: false,
             profile_saved: false,
@@ -158,11 +160,12 @@ pub(crate) fn render(
             }
         }
         advance_animation(&mut state, delta_time);
-        if state.menu_open || state.menu_closing || state.animation_progress > 0.0 {
+        let result = if state.menu_open || state.menu_closing || state.animation_progress > 0.0 {
             render_menu(ui, &mut state, width, height, icon_font)
         } else {
             render_icon(ui, &mut state)
-        }
+        };
+        result
     })
 }
 
@@ -275,12 +278,13 @@ fn draw_header(
         state.icon_position = [state.menu_position[0] - 70.0, state.menu_position[1]];
     }
 
-    let title_size = ui.calc_text_size(MOD_AUTHOR)?;
+    let author_text = format!("Modded by {MOD_AUTHOR}");
+    let title_size = ui.calc_text_size(&author_text)?;
     ui.draw_text_at(
         window_x + (window_width - title_size[0]) * 0.5,
         window_y + 24.0,
         [1.0, 1.0, 1.0, 1.0],
-        MOD_AUTHOR,
+        &author_text,
     )?;
 
     ui.set_cursor_position(40.0, 20.0)?;
@@ -447,28 +451,76 @@ fn draw_tab_contents(
     display: [f32; 2],
 ) -> Result<(), UiError> {
     match state.selected_tab {
-        1..=5 => draw_example_page(ui, state, state.selected_tab),
+        1 => {
+            let _ = ui.table("##split_table1", 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
+                let _ = ui.checkbox("Example 1", &mut state.examples[0])?;
+                ui.table_next_column()?;
+                let _ = ui.checkbox("Example 2", &mut state.examples[1])?;
+                Ok(())
+            })?;
+            Ok(())
+        }
+        2 => {
+            let _ = ui.table("##split_table2", 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
+                let _ = ui.checkbox("Example 3", &mut state.examples[2])?;
+                ui.table_next_column()?;
+                let _ = ui.checkbox("Example 4", &mut state.examples[3])?;
+                Ok(())
+            })?;
+            Ok(())
+        }
+        3 => {
+            let _ = ui.table("##split_table3", 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
+                let _ = ui.checkbox("Example 5", &mut state.examples[4])?;
+                ui.table_next_column()?;
+                let _ = ui.checkbox("Example 6", &mut state.examples[5])?;
+                Ok(())
+            })?;
+            Ok(())
+        }
+        4 => {
+            let _ = ui.table("##split_table4", 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
+                let _ = ui.checkbox("Example 7", &mut state.examples[6])?;
+                ui.table_next_column()?;
+                let _ = ui.checkbox("Example 8", &mut state.examples[7])?;
+                Ok(())
+            })?;
+            Ok(())
+        }
+        5 => {
+            let _ = ui.table("##split_table5", 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
+                let _ = ui.checkbox("Example 9", &mut state.examples[8])?;
+                ui.table_next_column()?;
+                let _ = ui.checkbox("Example 10", &mut state.examples[9])?;
+                Ok(())
+            })?;
+            Ok(())
+        }
         6 => draw_settings(ui, state, menu_width, display),
         7 => {
-            ui.text(&format!("Package: {}", env!("CARGO_PKG_NAME")))?;
-            ui.text(&format!("Version: {}", env!("CARGO_PKG_VERSION")))?;
-            ui.text("Last updated: —")?;
+            let package_info = state.game_package_info.get_or_insert_with(|| {
+                crate::helper::game_package_info().map_err(|error| {
+                    log::warn!("Unable to retrieve game package information: {error}");
+                    error
+                })
+            });
+            match package_info {
+                Ok(info) => {
+                    ui.text(&format!("Package: {}", info.package_name))?;
+                    let version = info
+                        .version_name
+                        .as_deref()
+                        .filter(|version| !version.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| info.version_code.to_string());
+                    ui.text(&format!("Version: {version}"))?;
+                }
+                Err(_) => ui.text("Game package information is unavailable")?,
+            }
             Ok(())
         }
         _ => Ok(()),
     }
-}
-
-fn draw_example_page(ui: &mut Ui<'_>, state: &mut MenuState, tab: usize) -> Result<(), UiError> {
-    let first = (tab - 1) * 2;
-    let table_id = format!("##split_table{tab}");
-    let _ = ui.table(&table_id, 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
-        let _ = ui.checkbox(&format!("Example {}", first + 1), &mut state.examples[first])?;
-        ui.table_next_column()?;
-        let _ = ui.checkbox(&format!("Example {}", first + 2), &mut state.examples[first + 1])?;
-        Ok(())
-    })?;
-    Ok(())
 }
 
 fn draw_settings(
@@ -658,8 +710,10 @@ fn close_menu(state: &mut MenuState) {
 }
 
 fn clamp_menu_size(state: &mut MenuState, display: [f32; 2]) -> [f32; 2] {
-    let mut width = (TAB_COUNT as f32 * 157.0).min((display[0] * 0.9).max(200.0));
-    let mut height = (display[1] * 0.8).max(400.0).min(display[1] * 0.9);
+    let max_width = (display[0] * 0.9).max(200.0);
+    let max_height = (display[1] * 0.9).max(150.0);
+    let mut width = (TAB_COUNT as f32 * 157.0).min(max_width);
+    let mut height = (display[1] * 0.8).max(400.0).min(max_height);
     let max_right = (display[0] - 10.0).max(10.0);
     let max_bottom = (display[1] - 10.0).max(10.0);
 
@@ -678,8 +732,8 @@ fn clamp_menu_size(state: &mut MenuState, display: [f32; 2]) -> [f32; 2] {
         state.menu_position[1] = 10.0;
     }
 
-    width = width.max(200.0).min((display[0] * 0.9).max(200.0));
-    height = height.max(150.0).min((display[1] * 0.9).max(150.0));
+    width = width.max(200.0).min(max_width);
+    height = height.max(150.0).min(max_height);
     [width, height]
 }
 

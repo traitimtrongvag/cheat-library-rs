@@ -1,3 +1,6 @@
+//! Registers native integrations and owns their render-thread lifecycle.
+//! Touch events enter through a synchronized dispatcher, which tracks gesture
+//! capture and forwards queued events only while the matching EGL context is active.
 mod android_egl;
 
 use crate::imgui_api::platform::android::{TouchEvent, TouchPoint};
@@ -466,6 +469,10 @@ pub(crate) fn queue_touch_event(event: TouchEvent<'_>) -> Result<bool, String> {
     Ok(dispatcher.dispatch(event))
 }
 
+pub(crate) fn is_render_initialized() -> bool {
+    RENDER_INITIALIZED.load(Ordering::Acquire)
+}
+
 pub(crate) fn set_touch_capture_rect(rect: Option<TouchRect>) {
     lock_touch_dispatcher().capture_rect = rect;
 }
@@ -529,10 +536,13 @@ fn lock_touch_dispatcher() -> MutexGuard<'static, TouchDispatcher> {
 
 fn clear_pending_touch_events() {
     RENDER_INITIALIZED.store(false, Ordering::Release);
-    let mut dispatcher = lock_touch_dispatcher();
-    dispatcher.pending.clear();
-    dispatcher.capture_rect = None;
-    dispatcher.gesture = GestureState::Idle;
+    {
+        let mut dispatcher = lock_touch_dispatcher();
+        dispatcher.pending.clear();
+        dispatcher.capture_rect = None;
+        dispatcher.gesture = GestureState::Idle;
+    }
+    crate::unity_input::reset_touch_state();
 }
 
 fn current_render_thread() -> Option<ThreadId> {
@@ -922,6 +932,22 @@ mod tests {
         assert!(matches!(
             dispatcher.pending.back(),
             Some(PendingTouchEvent::Cancel)
+        ));
+    }
+
+    #[test]
+    fn new_touch_can_be_captured_after_cancellation() {
+        let mut dispatcher = TouchDispatcher::new();
+        dispatcher.capture_rect = TouchRect::from_xywh(0.0, 0.0, 100.0, 100.0);
+        let first = TouchPoint::new(1, 10.0, 10.0);
+        let second = TouchPoint::new(7, 20.0, 20.0);
+
+        assert!(dispatcher.dispatch(TouchEvent::Down(first)));
+        assert!(dispatcher.dispatch(TouchEvent::Cancel));
+        assert!(dispatcher.dispatch(TouchEvent::Down(second)));
+        assert!(matches!(
+            dispatcher.pending.back(),
+            Some(PendingTouchEvent::Down(point)) if point.pointer_id == second.pointer_id
         ));
     }
 }

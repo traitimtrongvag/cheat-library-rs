@@ -1,12 +1,17 @@
+//! Coordinates process-wide Android/EGL hooks and asynchronous IL2CPP startup.
+//! Window dimensions and Unity input are handed to the render integration
+//! without calling ImGui from the intercepted game-thread methods.
 #![allow(non_camel_case_types, non_snake_case)]
 
 use crate::imgui_api::platform::android::TouchEvent;
-use crate::includes::dobby::*;
+use crate::includes::dobby::{DobbyDestroy, RT_SUCCESS};
+use std::collections::HashMap;
 use std::ffi::{c_void, CString};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread;
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ManagerState {
@@ -20,6 +25,11 @@ static STATE: Mutex<ManagerState> = Mutex::new(ManagerState::Uninitialized);
 static HOOK_STATE: Mutex<HookInstallationState> = Mutex::new(HookInstallationState::NotStarted);
 static INITIALIZATION_EPOCH: AtomicU64 = AtomicU64::new(0);
 static INITIALIZATION_PENDING: AtomicBool = AtomicBool::new(false);
+static IL2CPP_DISCOVERY_PENDING: AtomicBool = AtomicBool::new(false);
+
+const IL2CPP_DISCOVERY_ATTEMPTS: usize = 40;
+const IL2CPP_DISCOVERY_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const IL2CPP_DISCOVERY_RETRY_DELAY: Duration = Duration::from_millis(500);
 
 static ORIG_ANWINDOW_GET_WIDTH: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static ORIG_ANWINDOW_GET_HEIGHT: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
@@ -28,6 +38,12 @@ static ORIG_EGL_SWAP_BUFFERS: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut()
 static SURFACE_WIDTH: AtomicI32 = AtomicI32::new(0);
 static SURFACE_HEIGHT: AtomicI32 = AtomicI32::new(0);
 static SURFACE_SIZE_WARNING_LOGGED: AtomicBool = AtomicBool::new(false);
+static EGL_SWAP_FIRST_CALL_LOGGED: AtomicBool = AtomicBool::new(false);
+static LIBRARY_HANDLES: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+
+pub(crate) fn surface_height() -> i32 {
+    SURFACE_HEIGHT.load(Ordering::Acquire)
+}
 
 type GetWidthFn = unsafe extern "C" fn(*mut c_void) -> i32;
 type GetHeightFn = unsafe extern "C" fn(*mut c_void) -> i32;
@@ -75,6 +91,10 @@ extern "C" fn hooked_egl_swap_buffers(display: *mut c_void, surface: *mut c_void
         return 0;
     }
     let orig: EglSwapBuffersFn = unsafe { std::mem::transmute(original) };
+    if !EGL_SWAP_FIRST_CALL_LOGGED.swap(true, Ordering::AcqRel) {
+        log::info!("[hook] eglSwapBuffers hook invoked (display={display:?}, surface={surface:?})");
+    }
+    crate::includes::il2cpp_sdk::notify_first_render_frame();
     let w = SURFACE_WIDTH.load(Ordering::Acquire);
     let h = SURFACE_HEIGHT.load(Ordering::Acquire);
     if w > 0 && h > 0 {
@@ -90,15 +110,35 @@ extern "C" fn hooked_egl_swap_buffers(display: *mut c_void, surface: *mut c_void
 }
 
 fn resolve(image: &str, symbol: &str) -> Result<*mut c_void, String> {
-    log::info!("[dobby] resolve image={image} symbol={symbol}");
+    if image.contains("libil2cpp.so") {
+        return Err("IL2CPP hooks must use configured RVAs, not symbol lookup".to_owned());
+    }
     let image_c = CString::new(image).map_err(|_| "invalid image".to_owned())?;
     let symbol_c = CString::new(symbol).map_err(|_| "invalid symbol".to_owned())?;
-    let addr = unsafe { DobbySymbolResolver(image_c.as_ptr(), symbol_c.as_ptr()) };
+    let handles = LIBRARY_HANDLES.get_or_init(|| Mutex::new(HashMap::new()));
+    let handle = {
+        let mut handles = handles
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(&handle) = handles.get(image) {
+            handle as *mut c_void
+        } else {
+            let handle =
+                unsafe { libc::dlopen(image_c.as_ptr(), libc::RTLD_NOW | libc::RTLD_NOLOAD) };
+            if handle.is_null() {
+                log::error!("[hook] loaded library not found for symbol {symbol}: {image}");
+                return Err(format!("library is not loaded: {image}"));
+            }
+            handles.insert(image.to_owned(), handle as usize);
+            handle
+        }
+    };
+    let addr = unsafe { libc::dlsym(handle, symbol_c.as_ptr()) };
     if addr.is_null() {
-        log::error!("[dobby] resolve null: {symbol}");
+        log::error!("[hook] dlsym failed for {symbol} in {image}");
         Err(format!("unresolved: {symbol}"))
     } else {
-        log::info!("[dobby] resolve ok: {symbol} -> {addr:?}");
+        log::info!("[hook] resolved {symbol} in {image}: {addr:?}");
         Ok(addr)
     }
 }
@@ -110,23 +150,10 @@ fn install(
     original: &'static AtomicPtr<c_void>,
 ) -> Result<InstalledHook, String> {
     let addr = resolve(image, symbol)?;
-    let mut orig: dobby_dummy_func_t = ptr::null_mut();
-    let rc = unsafe { DobbyHook(addr, replacement, &mut orig) };
-    log::info!("[dobby] DobbyHook {symbol} rc={rc} orig={orig:?}");
-    if rc != RT_SUCCESS || orig.is_null() {
-        log::error!("[dobby] DobbyHook failed {symbol}: rc={rc}");
-        if rc == RT_SUCCESS {
-            let destroy_rc = unsafe { DobbyDestroy(addr) };
-            if destroy_rc != RT_SUCCESS {
-                log::error!(
-                    "[dobby] Could not roll back {symbol} after receiving a null original: \
-                     {destroy_rc}"
-                );
-            }
-        }
-        return Err(format!("DobbyHook failed for {symbol}: {rc}"));
-    }
-    original.store(orig, Ordering::Release);
+    let orig =
+        unsafe { crate::includes::macros::hook_address_with_original(addr as usize, replacement) }
+            .map_err(|error| format!("could not hook {symbol}: {error}"))?;
+    original.store(orig.as_ptr(), Ordering::Release);
     Ok(InstalledHook {
         target: addr,
         original,
@@ -208,6 +235,7 @@ fn ensure_hooks_installed() -> Result<(), String> {
 }
 
 pub(crate) fn initialize() -> bool {
+    initialize_il2cpp_async();
     let epoch = INITIALIZATION_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
     initialize_for_epoch(epoch)
 }
@@ -250,6 +278,55 @@ fn initialize_for_epoch(epoch: u64) -> bool {
                 false
             }
         },
+    }
+}
+
+fn initialize_il2cpp_async() {
+    if IL2CPP_DISCOVERY_PENDING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+
+    match thread::Builder::new()
+        .name("il2cpp-discovery".into())
+        .spawn(|| {
+            let mut last_error: Option<String> = None;
+            loop {
+                match crate::includes::il2cpp_sdk::wait_for_il2cpp(
+                    crate::includes::il2cpp_sdk::DEFAULT_IL2CPP_LIBRARY,
+                    IL2CPP_DISCOVERY_ATTEMPTS,
+                    IL2CPP_DISCOVERY_POLL_INTERVAL,
+                ) {
+                    Ok(()) => {
+                        log::info!(
+                            "[init] IL2CPP runtime attached; starting Unity input discovery"
+                        );
+                        crate::unity_input::initialize();
+                        log::info!("[init] Unity input discovery finished");
+                        break;
+                    }
+                    Err(error) => {
+                        let message = error.to_string();
+                        if last_error.as_deref() != Some(message.as_str()) {
+                            log::warn!(
+                                "[init] IL2CPP features are unavailable; discovery will retry: \
+                                 {message}"
+                            );
+                            last_error = Some(message);
+                        }
+                        thread::sleep(IL2CPP_DISCOVERY_RETRY_DELAY);
+                    }
+                }
+            }
+            IL2CPP_DISCOVERY_PENDING.store(false, Ordering::Release);
+        }) {
+        Ok(_) => log::info!("[init] IL2CPP discovery scheduled independently"),
+        Err(error) => {
+            IL2CPP_DISCOVERY_PENDING.store(false, Ordering::Release);
+            log::error!("[init] failed to start IL2CPP discovery thread: {error}");
+        }
     }
 }
 
@@ -329,6 +406,10 @@ fn is_active() -> bool {
     accepts_callbacks(*lock_state())
 }
 
+pub(crate) fn input_is_ready() -> bool {
+    is_active() && crate::integration::is_render_initialized()
+}
+
 fn accepts_callbacks(state: ManagerState) -> bool {
     state == ManagerState::Active
 }
@@ -340,6 +421,7 @@ fn lock_state() -> MutexGuard<'static, ManagerState> {
 }
 
 pub(crate) fn initialize_async() -> bool {
+    initialize_il2cpp_async();
     if INITIALIZATION_PENDING
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()

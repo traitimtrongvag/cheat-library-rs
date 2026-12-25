@@ -70,7 +70,7 @@ fn read_media_volume() -> Result<i32, String> {
         Ok(mut env) => read_media_volume_with_env(&mut env),
         Err(_) => {
             let mut env = vm
-                .attach_current_thread()
+                .attach_current_thread_permanently()
                 .map_err(|error| format!("could not attach render thread to JNI: {error}"))?;
             read_media_volume_with_env(&mut env)
         }
@@ -79,6 +79,10 @@ fn read_media_volume() -> Result<i32, String> {
 
 pub fn get_media_volume() -> Result<i32, String> {
     read_media_volume()
+}
+
+pub(crate) fn game_package_info() -> Result<crate::includes::AndroidPackageInfo, String> {
+    crate::includes::get_android_package_info()
 }
 
 fn read_media_volume_with_env(env: &mut JNIEnv<'_>) -> Result<i32, String> {

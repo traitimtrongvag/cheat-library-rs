@@ -1,3 +1,5 @@
+//! Public Rust facade for ImGui context, widgets, styling, and platform input.
+//! Submodules keep the C++ boundary private while exposing typed Rust APIs.
 #![allow(non_snake_case, dead_code, deprecated)]
 
 mod assets;
@@ -59,12 +61,9 @@ pub(crate) fn initialize_logo_texture() -> bool {
     const WIDTH: i32 = 370;
     const HEIGHT: i32 = 376;
     let pixels = include_bytes!("imgui_api/assets/logo.rgba");
-    unsafe {
-        ffi::ImGui_SetLogoTextureRGBA(
-            pixels.as_ptr(),
-            pixels.len(),
-            WIDTH,
-            HEIGHT,
-        )
-    }
+    unsafe { ffi::ImGui_SetLogoTextureRGBA(pixels.as_ptr(), pixels.len(), WIDTH, HEIGHT) }
+}
+
+pub(crate) fn unity_input_wants_capture_mouse() -> bool {
+    platform::android::unity_input_wants_capture_mouse()
 }

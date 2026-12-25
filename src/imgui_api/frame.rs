@@ -1,3 +1,5 @@
+//! Owns frame sequencing and frame-scoped state. Queued input is drained before
+//! `NewFrame`, while Unity's capture decision is published after `Render`.
 use super::{context, ffi, ui::Ui, UiError};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -34,6 +36,8 @@ pub(crate) fn reset_frame_state() {
     FRAME_ACTIVE.store(false, Ordering::Relaxed);
     TEXT_INPUT_REQUESTED.store(false, Ordering::Release);
     super::platform::android::clear_committed_text();
+    super::platform::android::clear_pending_android_key_events();
+    super::platform::android::clear_unity_input_capture();
 }
 
 pub fn wants_text_input() -> bool {
@@ -68,6 +72,9 @@ fn begin_frame(width: i32, height: i32) -> Result<(), ImGuiFrameError> {
     }
     if !unsafe { ffi::ImGui_AndroidNewFrame(width, height) } {
         return Err(ImGuiFrameError::PlatformNotReady);
+    }
+    if let Err(error) = super::platform::android::drain_android_key_events() {
+        log::warn!("Unable to deliver queued Android key events to ImGui: {error}");
     }
     if let Err(error) = super::platform::android::drain_committed_text() {
         log::warn!("Unable to deliver committed Android text to ImGui: {error}");
@@ -106,6 +113,7 @@ fn render_frame() -> Result<(), ImGuiFrameError> {
         return Err(ImGuiFrameError::RenderFailed);
     }
     publish_text_input_request();
+    super::platform::android::publish_unity_input_capture();
     FRAME_ACTIVE.store(false, Ordering::Relaxed);
     if !unsafe { ffi::ImGui_RenderDrawData() } {
         return Err(ImGuiFrameError::RenderFailed);

@@ -4,7 +4,7 @@ Font and theme changes require an initialized ImGui context, the EGL render
 thread, and no active frame. Dear ImGui's built-in default font is available
 without extra setup.
 
-`register_default_fonts()` adds bundled Noto Mono at 18 px and merges the
+`register_default_fonts()` adds bundled Noto Mono at 28 px and merges the
 bundled Font Awesome 7 Free Solid glyphs into it, then rebuilds the atlas. For
 more control, use `add_noto_mono_font`, `add_font_awesome_7_solid`, or
 `add_font_from_memory` with a licensed font and explicit glyph ranges. Add all

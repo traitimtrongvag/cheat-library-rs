@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-use std::ops::{Add, Sub, Mul, Div, AddAssign, SubAssign, MulAssign, DivAssign, Neg};
+use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,14 +38,25 @@ impl Vector2 {
     }
 
     pub fn angle(a: Self, b: Self) -> f32 {
-        let v = Self::dot(a, b) / (Self::magnitude(a) * Self::magnitude(b));
-        let v = v.max(-1.0).min(1.0);
-        v.acos()
+        let denominator = Self::magnitude(a) * Self::magnitude(b);
+        if !denominator.is_finite() || denominator <= f32::MIN_POSITIVE {
+            return 0.0;
+        }
+        let cosine = Self::dot(a, b) / denominator;
+        if !cosine.is_finite() {
+            return 0.0;
+        }
+        cosine.clamp(-1.0, 1.0).acos()
     }
 
     pub fn clamp_magnitude(vector: Self, max_length: f32) -> Self {
+        if !max_length.is_finite() || max_length <= 0.0 || !vector.is_finite() {
+            return Self::zero();
+        }
         let length = Self::magnitude(vector);
-        if length > max_length {
+        if !length.is_finite() {
+            Self::zero()
+        } else if length > max_length {
             vector * (max_length / length)
         } else {
             vector
@@ -53,7 +64,17 @@ impl Vector2 {
     }
 
     pub fn component(a: Self, b: Self) -> f32 {
-        Self::dot(a, b) / Self::magnitude(b)
+        let magnitude = Self::magnitude(b);
+        if !magnitude.is_finite() || magnitude <= f32::MIN_POSITIVE {
+            0.0
+        } else {
+            let component = Self::dot(a, b) / magnitude;
+            if component.is_finite() {
+                component
+            } else {
+                0.0
+            }
+        }
     }
 
     pub fn distance(a: Self, b: Self) -> f32 {
@@ -65,6 +86,9 @@ impl Vector2 {
     }
 
     pub fn from_polar(rad: f32, theta: f32) -> Self {
+        if !rad.is_finite() || !theta.is_finite() {
+            return Self::zero();
+        }
         Self {
             x: rad * theta.cos(),
             y: rad * theta.sin(),
@@ -82,7 +106,15 @@ impl Vector2 {
     }
 
     pub fn lerp_unclamped(a: Self, b: Self, t: f32) -> Self {
-        (b - a) * t + a
+        if !a.is_finite() || !b.is_finite() || !t.is_finite() {
+            return Self::zero();
+        }
+        let result = (b - a) * t + a;
+        if result.is_finite() {
+            result
+        } else {
+            Self::zero()
+        }
     }
 
     pub fn magnitude(v: Self) -> f32 {
@@ -104,6 +136,10 @@ impl Vector2 {
     }
 
     pub fn move_towards(current: Self, target: Self, max_distance_delta: f32) -> Self {
+        if !current.is_finite() || !target.is_finite() || !max_distance_delta.is_finite() {
+            return Self::zero();
+        }
+        let max_distance_delta = max_distance_delta.max(0.0);
         let d = target - current;
         let m = Self::magnitude(d);
         if m < max_distance_delta || m == 0.0 {
@@ -115,7 +151,7 @@ impl Vector2 {
 
     pub fn normalized(v: Self) -> Self {
         let mag = Self::magnitude(v);
-        if mag == 0.0 {
+        if !mag.is_finite() || mag <= f32::MIN_POSITIVE {
             Self::zero()
         } else {
             v / mag
@@ -134,7 +170,15 @@ impl Vector2 {
 
     pub fn project(a: Self, b: Self) -> Self {
         let m = Self::magnitude(b);
-        b * (Self::dot(a, b) / (m * m))
+        if !m.is_finite() || m <= f32::MIN_POSITIVE || !a.is_finite() {
+            return Self::zero();
+        }
+        let factor = Self::dot(a, b) / (m * m);
+        if factor.is_finite() {
+            b * factor
+        } else {
+            Self::zero()
+        }
     }
 
     pub fn reflect(vector: Self, plane_normal: Self) -> Self {
@@ -151,30 +195,45 @@ impl Vector2 {
         max_radians_delta: f32,
         max_magnitude_delta: f32,
     ) -> Self {
+        if !current.is_finite()
+            || !target.is_finite()
+            || !max_radians_delta.is_finite()
+            || !max_magnitude_delta.is_finite()
+        {
+            return Self::zero();
+        }
         let mag_cur = Self::magnitude(current);
         let mag_tar = Self::magnitude(target);
-        let new_mag = mag_cur
-            + max_magnitude_delta * if mag_tar > mag_cur { 1.0 } else { -1.0 };
+        if !mag_cur.is_finite() || !mag_tar.is_finite() {
+            return Self::zero();
+        }
+        let max_magnitude_delta = max_magnitude_delta.max(0.0);
+        let new_mag = mag_cur + max_magnitude_delta * if mag_tar > mag_cur { 1.0 } else { -1.0 };
         let new_mag = new_mag.min(mag_cur.max(mag_tar)).max(mag_cur.min(mag_tar));
 
-        let total_angle = Self::angle(current, target) - max_radians_delta;
-        if total_angle <= 0.0 {
+        if mag_cur <= f32::MIN_POSITIVE {
             return Self::normalized(target) * new_mag;
-        } else if total_angle >= std::f32::consts::PI {
-            return Self::normalized(-target) * new_mag;
+        }
+        if mag_tar <= f32::MIN_POSITIVE {
+            return Self::normalized(current) * new_mag;
+        }
+
+        let delta = max_radians_delta.max(0.0).min(std::f32::consts::PI);
+        let angle = Self::angle(current, target);
+        if angle <= delta {
+            return Self::normalized(target) * new_mag;
         }
 
         let mut axis = current.x * target.y - current.y * target.x;
-        axis = axis / axis.abs();
-        if (1.0 - axis.abs()) >= 0.00001 {
+        if !axis.is_finite() || axis == 0.0 {
             axis = 1.0;
+        } else {
+            axis = axis.signum();
         }
 
         let current_normalized = Self::normalized(current);
-        let new_vector = current_normalized * max_radians_delta.cos()
-            + Self::new(-current_normalized.y, current_normalized.x)
-                * max_radians_delta.sin()
-                * axis;
+        let new_vector = current_normalized * delta.cos()
+            + Self::new(-current_normalized.y, current_normalized.x) * delta.sin() * axis;
         new_vector * new_mag
     }
 
@@ -196,15 +255,35 @@ impl Vector2 {
     }
 
     pub fn slerp_unclamped(a: Self, b: Self, t: f32) -> Self {
+        if !a.is_finite() || !b.is_finite() || !t.is_finite() {
+            return Self::zero();
+        }
         let mag_a = Self::magnitude(a);
         let mag_b = Self::magnitude(b);
+        if !mag_a.is_finite() || !mag_b.is_finite() {
+            return Self::zero();
+        }
+        if mag_a <= f32::MIN_POSITIVE || mag_b <= f32::MIN_POSITIVE {
+            return Self::lerp_unclamped(a, b, t);
+        }
         let a_norm = a / mag_a;
         let b_norm = b / mag_b;
-        let dot = Self::dot(a_norm, b_norm).max(-1.0).min(1.0);
+        let dot = Self::dot(a_norm, b_norm).clamp(-1.0, 1.0);
         let theta = dot.acos() * t;
-        let relative_vec = Self::normalized(b_norm - a_norm * dot);
+        let mut relative = b_norm - a_norm * dot;
+        if Self::sqr_magnitude(relative) <= f32::EPSILON {
+            relative = Self::new(-a_norm.y, a_norm.x);
+        } else {
+            relative = Self::normalized(relative);
+        }
+        let relative_vec = relative;
         let new_vec = a_norm * theta.cos() + relative_vec * theta.sin();
-        new_vec * (mag_a + (mag_b - mag_a) * t)
+        let result = new_vec * (mag_a + (mag_b - mag_a) * t);
+        if result.is_finite() {
+            result
+        } else {
+            Self::zero()
+        }
     }
 
     pub fn sqr_magnitude(v: Self) -> f32 {
@@ -212,9 +291,16 @@ impl Vector2 {
     }
 
     pub fn to_polar(vector: Self) -> (f32, f32) {
+        if !vector.is_finite() {
+            return (0.0, 0.0);
+        }
         let rad = Self::magnitude(vector);
         let theta = vector.y.atan2(vector.x);
         (rad, theta)
+    }
+
+    fn is_finite(self) -> bool {
+        self.x.is_finite() && self.y.is_finite()
     }
 }
 
@@ -346,5 +432,39 @@ impl Default for Vector2 {
 impl std::fmt::Display for Vector2 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "({}, {})", self.x, self.y)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn degenerate_vectors_return_finite_results() {
+        assert_eq!(Vector2::angle(Vector2::zero(), Vector2::right()), 0.0);
+        assert_eq!(
+            Vector2::project(Vector2::one(), Vector2::zero()),
+            Vector2::zero()
+        );
+        assert_eq!(
+            Vector2::normalized(Vector2::new(f32::INFINITY, 0.0)),
+            Vector2::zero()
+        );
+
+        let midpoint = Vector2::slerp_unclamped(Vector2::zero(), Vector2::right(), 0.5);
+        assert!(midpoint.x.is_finite() && midpoint.y.is_finite());
+        assert_eq!(midpoint, Vector2::new(0.5, 0.0));
+    }
+
+    #[test]
+    fn rotate_towards_handles_antiparallel_and_zero_cross_products() {
+        let rotated = Vector2::rotate_towards(
+            Vector2::right(),
+            Vector2::left(),
+            std::f32::consts::FRAC_PI_2,
+            0.0,
+        );
+        assert!(rotated.x.abs() < 0.0001);
+        assert!((rotated.y - 1.0).abs() < 0.0001);
     }
 }
