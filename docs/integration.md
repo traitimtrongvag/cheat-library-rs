@@ -72,9 +72,13 @@ current lifecycle caveats.
 The Android integration does not acquire system input through InputConsumer,
 `libinput.so`, or Java `MotionEvent`; the host app owns Android input
 acquisition. The library does include a Unity input hook: after IL2CPP becomes
-ready, it resolves `UnityEngine.Input` methods by name and suppresses Unity
-touch or mouse input while ImGui captures the pointer. It does not use
-game-specific offsets.
+ready, a background discovery worker resolves `UnityEngine.Input` methods by
+name and suppresses Unity touch or mouse input while ImGui captures the
+pointer. IL2CPP discovery does not gate Android/EGL hook installation, overlay
+registration, or rendering. If `libil2cpp.so` is absent or attachment fails,
+IL2CPP features remain unavailable while discovery retries; a later load can
+enable Unity input without restarting or re-registering the overlay. It does
+not use game-specific offsets.
 
 An Android host can pass a borrowed NDK event to
 `cheat_library_rs_handle_android_input_event()` or convert touch input into

@@ -8,6 +8,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread;
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ManagerState {
@@ -21,6 +22,11 @@ static STATE: Mutex<ManagerState> = Mutex::new(ManagerState::Uninitialized);
 static HOOK_STATE: Mutex<HookInstallationState> = Mutex::new(HookInstallationState::NotStarted);
 static INITIALIZATION_EPOCH: AtomicU64 = AtomicU64::new(0);
 static INITIALIZATION_PENDING: AtomicBool = AtomicBool::new(false);
+static IL2CPP_DISCOVERY_PENDING: AtomicBool = AtomicBool::new(false);
+
+const IL2CPP_DISCOVERY_ATTEMPTS: usize = 40;
+const IL2CPP_DISCOVERY_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const IL2CPP_DISCOVERY_RETRY_DELAY: Duration = Duration::from_millis(500);
 
 static ORIG_ANWINDOW_GET_WIDTH: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static ORIG_ANWINDOW_GET_HEIGHT: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
@@ -222,33 +228,18 @@ fn ensure_hooks_installed() -> Result<(), String> {
 }
 
 pub(crate) fn initialize() -> bool {
+    initialize_il2cpp_async();
     let epoch = INITIALIZATION_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
-    initialize_for_epoch(epoch, false)
+    initialize_for_epoch(epoch)
 }
 
-fn initialize_for_epoch(epoch: u64, wait_for_il2cpp: bool) -> bool {
+fn initialize_for_epoch(epoch: u64) -> bool {
     if INITIALIZATION_EPOCH.load(Ordering::Acquire) != epoch {
         return false;
-    }
-    if wait_for_il2cpp {
-        if let Err(error) = crate::includes::il2cpp_sdk::prepare_il2cpp_init_hook_default() {
-            log::warn!("[init] Could not prepare IL2CPP init readiness hook: {error}");
-        }
     }
     if let Err(error) = ensure_hooks_installed() {
         log::error!("[coord] Hook installation failed: {error}");
         return false;
-    }
-    if wait_for_il2cpp {
-        match crate::includes::il2cpp_sdk::wait_for_il2cpp_default() {
-            Ok(()) => {
-                log::info!("[init] IL2CPP runtime is ready after the first render frame");
-                log::info!("[init] starting Unity input discovery");
-                crate::unity_input::initialize();
-                log::info!("[init] Unity input discovery finished");
-            }
-            Err(error) => log::error!("[init] IL2CPP runtime unavailable: {error}"),
-        }
     }
 
     let mut state = lock_state();
@@ -280,6 +271,55 @@ fn initialize_for_epoch(epoch: u64, wait_for_il2cpp: bool) -> bool {
                 false
             }
         },
+    }
+}
+
+fn initialize_il2cpp_async() {
+    if IL2CPP_DISCOVERY_PENDING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+
+    match thread::Builder::new()
+        .name("il2cpp-discovery".into())
+        .spawn(|| {
+            let mut last_error: Option<String> = None;
+            loop {
+                match crate::includes::il2cpp_sdk::wait_for_il2cpp(
+                    crate::includes::il2cpp_sdk::DEFAULT_IL2CPP_LIBRARY,
+                    IL2CPP_DISCOVERY_ATTEMPTS,
+                    IL2CPP_DISCOVERY_POLL_INTERVAL,
+                ) {
+                    Ok(()) => {
+                        log::info!(
+                            "[init] IL2CPP runtime attached; starting Unity input discovery"
+                        );
+                        crate::unity_input::initialize();
+                        log::info!("[init] Unity input discovery finished");
+                        break;
+                    }
+                    Err(error) => {
+                        let message = error.to_string();
+                        if last_error.as_deref() != Some(message.as_str()) {
+                            log::warn!(
+                                "[init] IL2CPP features are unavailable; discovery will retry: \
+                                 {message}"
+                            );
+                            last_error = Some(message);
+                        }
+                        thread::sleep(IL2CPP_DISCOVERY_RETRY_DELAY);
+                    }
+                }
+            }
+            IL2CPP_DISCOVERY_PENDING.store(false, Ordering::Release);
+        }) {
+        Ok(_) => log::info!("[init] IL2CPP discovery scheduled independently"),
+        Err(error) => {
+            IL2CPP_DISCOVERY_PENDING.store(false, Ordering::Release);
+            log::error!("[init] failed to start IL2CPP discovery thread: {error}");
+        }
     }
 }
 
@@ -374,6 +414,7 @@ fn lock_state() -> MutexGuard<'static, ManagerState> {
 }
 
 pub(crate) fn initialize_async() -> bool {
+    initialize_il2cpp_async();
     if INITIALIZATION_PENDING
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
@@ -385,7 +426,7 @@ pub(crate) fn initialize_async() -> bool {
     match thread::Builder::new()
         .name("integration-init".into())
         .spawn(move || {
-            if !initialize_for_epoch(epoch, true) {
+            if !initialize_for_epoch(epoch) {
                 log::error!("[init] asynchronous native initialization failed or was cancelled");
             }
             INITIALIZATION_PENDING.store(false, Ordering::Release);
