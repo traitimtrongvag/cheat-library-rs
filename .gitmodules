@@ -1,0 +1,3 @@
+[submodule "src/and64inlinehook"]
+	path = src/and64inlinehook
+	url = https://github.com/traitimtrongvag/And64InlineHook-rs.git
