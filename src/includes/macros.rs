@@ -5,7 +5,7 @@ use std::ptr::NonNull;
 use std::sync::{Mutex, OnceLock};
 
 use crate::includes::dobby::{DobbyDestroy, DobbyHook, RT_SUCCESS};
-use crate::includes::kittymemory::{get_library_base_map_by_name, MemoryPatch};
+use crate::includes::kittymemory::{get_library_base_map_by_name, MemoryError, MemoryPatch};
 
 #[derive(Debug)]
 pub enum MacroError {
@@ -19,6 +19,10 @@ pub enum MacroError {
     PatchConflict(usize),
     AddressNotReadable(usize),
     PatchTooLarge(usize),
+    PatchSnapshotFailed {
+        address: usize,
+        source: MemoryError,
+    },
     PatchFailed {
         address: usize,
         operation: &'static str,
@@ -54,6 +58,12 @@ impl fmt::Display for MacroError {
             Self::PatchTooLarge(size) => {
                 write!(f, "patch size exceeds the supported limit: {size} bytes")
             }
+            Self::PatchSnapshotFailed { address, source } => {
+                write!(
+                    f,
+                    "could not snapshot patch target at {address:#x}: {source}"
+                )
+            }
             Self::PatchFailed { address, operation } => {
                 write!(f, "patch {operation} failed at {address:#x}")
             }
@@ -87,16 +97,20 @@ fn library_handles() -> &'static Mutex<HashMap<String, usize>> {
     LIBRARY_HANDLES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn library_base(library: &str) -> Result<usize> {
-    let map = get_library_base_map_by_name(library);
+/// # Safety
+/// The library must remain loaded while its mapped ELF headers are inspected.
+unsafe fn library_base(library: &str) -> Result<usize> {
+    let map = unsafe { get_library_base_map_by_name(library) };
     if !map.is_valid() {
         return Err(MacroError::LibraryNotMapped(library.to_owned()));
     }
-    Ok(map.start_address as usize)
+    usize::try_from(map.start_address).map_err(|_| MacroError::InvalidAddress)
 }
 
-fn library_address(library: &str, offset: usize) -> Result<usize> {
-    library_base(library)?
+/// # Safety
+/// The library mapping must remain stable while its base address is resolved.
+unsafe fn library_address(library: &str, offset: usize) -> Result<usize> {
+    unsafe { library_base(library) }?
         .checked_add(offset)
         .filter(|address| *address != 0)
         .ok_or(MacroError::InvalidAddress)
@@ -214,28 +228,28 @@ pub unsafe fn hook_address_without_original(target: usize, replacement: *mut c_v
 /// Hooks a function at a library-relative offset and returns its original.
 ///
 /// # Safety
-/// The target and replacement must satisfy [`hook_address_with_original`]'s
-/// safety contract.
+/// The library must remain loaded while resolving the target. The target and
+/// replacement must satisfy [`hook_address_with_original`]'s safety contract.
 pub unsafe fn hook_library_with_original(
     library: &str,
     offset: usize,
     replacement: *mut c_void,
 ) -> Result<NonNull<c_void>> {
-    let target = library_address(library, offset)?;
+    let target = unsafe { library_address(library, offset)? };
     unsafe { hook_address_with_original(target, replacement) }
 }
 
 /// Hooks a library-relative function without requesting its original.
 ///
 /// # Safety
-/// The target and replacement must satisfy [`hook_address_without_original`]'s
-/// safety contract.
+/// The library must remain loaded while resolving the target. The target and
+/// replacement must satisfy [`hook_address_without_original`]'s safety contract.
 pub unsafe fn hook_library_without_original(
     library: &str,
     offset: usize,
     replacement: *mut c_void,
 ) -> Result<()> {
-    let target = library_address(library, offset)?;
+    let target = unsafe { library_address(library, offset)? };
     unsafe { hook_address_without_original(target, replacement) }
 }
 
@@ -268,13 +282,14 @@ pub unsafe fn hook_symbol_without_original(
 /// Hooks a library-relative function through the existing page-protection helper.
 ///
 /// # Safety
-/// `replacement` must have a compatible ABI and signature with the target.
+/// The library must remain loaded while resolving the target, and `replacement`
+/// must have a compatible ABI and signature with the target.
 pub unsafe fn direct_hook_library(
     library: &str,
     offset: usize,
     replacement: *mut c_void,
 ) -> Result<NonNull<c_void>> {
-    let target = library_address(library, offset)?;
+    let target = unsafe { library_address(library, offset)? };
     let (_, replacement) = checked_hook_target(target, replacement)?;
     let original_protection =
         crate::includes::kittymemory::get_address_map(target as *const c_void).protection;
@@ -409,54 +424,57 @@ unsafe fn set_patch(address: usize, hex: Option<&str>, enabled: bool) -> Result<
         } else if enabled {
             return Err(MacroError::InvalidHex);
         }
-        let success = if enabled {
-            existing.modify()
+        let operation = if enabled {
+            unsafe { existing.try_modify() }
         } else {
-            existing.restore()
+            unsafe { existing.try_restore() }
         };
-        return if success {
-            Ok(())
-        } else {
-            Err(MacroError::PatchFailed {
-                address,
-                operation: if enabled { "apply" } else { "restore" },
-            })
-        };
+        return operation.map_err(|_| MacroError::PatchFailed {
+            address,
+            operation: if enabled { "apply" } else { "restore" },
+        });
     }
 
     let hex = hex.ok_or(MacroError::PatchNotFound(address))?;
     let normalized = normalized_hex(hex)?;
     let map = crate::includes::kittymemory::get_address_map(address as *const c_void);
-    let patch_len = (normalized.len() / 2) as u64;
-    if patch_len > i32::MAX as u64 {
-        return Err(MacroError::PatchTooLarge(patch_len as usize));
+    let patch_len = normalized.len() / 2;
+    if patch_len > i32::MAX as usize {
+        return Err(MacroError::PatchTooLarge(patch_len));
     }
+    let address_u64 = u64::try_from(address).map_err(|_| MacroError::InvalidAddress)?;
+    let remaining = map
+        .end_address
+        .checked_sub(address_u64)
+        .and_then(|length| usize::try_from(length).ok());
     if !map.is_valid()
-        || address as u64 >= map.end_address
+        || address_u64 >= map.end_address
         || !map.readable
-        || patch_len > map.end_address - address as u64
+        || remaining.map_or(true, |length| patch_len > length)
     {
         return Err(MacroError::AddressNotReadable(address));
     }
-    let patch = MemoryPatch::create_with_hex_absolute(address, &normalized);
+    let patch = unsafe { MemoryPatch::try_create_with_hex_absolute(address, &normalized) }
+        .map_err(|source| MacroError::PatchSnapshotFailed { address, source })?;
     if !patch.is_valid() {
-        return Err(MacroError::InvalidHex);
+        return Err(MacroError::PatchSnapshotFailed {
+            address,
+            source: MemoryError::InvalidInput,
+        });
     }
     registered.insert(address, patch);
     let patch = registered
         .get(&address)
         .ok_or(MacroError::PatchNotFound(address))?;
-    let success = if enabled {
-        patch.modify()
+    let operation = if enabled {
+        unsafe { patch.try_modify() }
     } else {
-        patch.restore()
+        unsafe { patch.try_restore() }
     };
-    if !success {
-        return Err(MacroError::PatchFailed {
-            address,
-            operation: if enabled { "apply" } else { "restore" },
-        });
-    }
+    operation.map_err(|_| MacroError::PatchFailed {
+        address,
+        operation: if enabled { "apply" } else { "restore" },
+    })?;
     Ok(())
 }
 
@@ -488,9 +506,11 @@ pub unsafe fn restore_patch_address(address: usize) -> Result<()> {
 /// Applies a hexadecimal patch at a library-relative offset.
 ///
 /// # Safety
-/// The resolved address must be readable for the patch length and safe to modify.
+/// The library must remain loaded. The resolved address must be readable for
+/// the patch length and safe to modify.
 pub unsafe fn patch_library(library: &str, offset: usize, hex: &str) -> Result<()> {
-    unsafe { patch_address(library_address(library, offset)?, hex) }
+    let address = unsafe { library_address(library, offset)? };
+    unsafe { patch_address(address, hex) }
 }
 
 /// Applies or restores a library-relative patch.
@@ -503,15 +523,18 @@ pub unsafe fn switch_patch_library(
     hex: &str,
     enabled: bool,
 ) -> Result<()> {
-    unsafe { switch_patch_address(library_address(library, offset)?, hex, enabled) }
+    let address = unsafe { library_address(library, offset)? };
+    unsafe { switch_patch_address(address, hex, enabled) }
 }
 
 /// Restores a previously registered library-relative patch.
 ///
 /// # Safety
-/// The library and offset must identify the same valid patch target.
+/// The library mapping must remain loaded, and the library and offset must
+/// identify the same valid patch target.
 pub unsafe fn restore_patch_library(library: &str, offset: usize) -> Result<()> {
-    unsafe { restore_patch_address(library_address(library, offset)?) }
+    let address = unsafe { library_address(library, offset)? };
+    unsafe { restore_patch_address(address) }
 }
 
 /// Applies a hexadecimal patch to a dynamic-library symbol.

@@ -1,70 +1,89 @@
-use crate::includes::kittymemory::{ProcMap, mem_read, mem_write, read_hex_str};
+use crate::includes::kittymemory::{
+    try_mem_read, try_mem_write, try_read2hexstr, validate_readable_range, MemoryError, ProcMap,
+};
 use core::ffi::c_void;
 
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct MemoryBackup {
     address: usize,
     size: usize,
     orig_code: Vec<u8>,
 }
 
-impl Default for MemoryBackup {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl MemoryBackup {
     pub fn new() -> Self {
-        Self {
-            address: 0,
-            size: 0,
-            orig_code: Vec::new(),
-        }
+        Self::default()
     }
 
-    pub fn from_map(map: &ProcMap, rel_address: usize, backup_size: usize) -> Self {
-        let mut obj = Self::new();
-
-        if !map.is_valid() || rel_address == 0 || backup_size < 1 {
-            return obj;
+    /// Creates an owned snapshot of an absolute process-memory range.
+    ///
+    /// # Safety
+    /// The address must refer to the intended mapping, which must remain
+    /// readable and stable while the snapshot is taken.
+    pub unsafe fn try_from_absolute(
+        address: usize,
+        backup_size: usize,
+    ) -> Result<Self, MemoryError> {
+        if address == 0 || backup_size == 0 || backup_size > i32::MAX as usize {
+            return Err(MemoryError::InvalidInput);
         }
-
-        obj.address = (map.start_address as usize) + rel_address;
-
-        if obj.address == 0 {
-            return obj;
+        validate_readable_range(address, backup_size)?;
+        let mut original = Vec::new();
+        original
+            .try_reserve_exact(backup_size)
+            .map_err(|_| MemoryError::AllocationFailed)?;
+        original.resize(backup_size, 0);
+        unsafe {
+            try_mem_read(
+                original.as_mut_ptr().cast(),
+                address as *const c_void,
+                backup_size,
+            )?;
         }
-
-        obj.size = backup_size;
-        obj.orig_code.resize(backup_size, 0);
-
-        mem_read(
-            obj.orig_code.as_mut_ptr() as *mut c_void,
-            obj.address as *const c_void,
-            obj.size,
-        );
-
-        obj
+        Ok(Self {
+            address,
+            size: backup_size,
+            orig_code: original,
+        })
     }
 
-    pub fn from_absolute(address: usize, backup_size: usize) -> Self {
-        let mut obj = Self::new();
+    /// Compatibility constructor. Failed snapshots produce an invalid backup.
+    ///
+    /// # Safety
+    /// See [`Self::try_from_absolute`].
+    pub unsafe fn from_absolute(address: usize, backup_size: usize) -> Self {
+        unsafe { Self::try_from_absolute(address, backup_size) }.unwrap_or_default()
+    }
 
-        if address == 0 || backup_size < 1 {
-            return obj;
+    /// Creates an owned snapshot at a map-relative address.
+    ///
+    /// # Safety
+    /// The map must describe the intended process mapping, which must remain
+    /// stable while the snapshot is taken.
+    pub unsafe fn try_from_map(
+        map: &ProcMap,
+        relative_address: usize,
+        backup_size: usize,
+    ) -> Result<Self, MemoryError> {
+        if !map.is_valid() || relative_address == 0 || backup_size == 0 {
+            return Err(MemoryError::InvalidInput);
         }
+        if relative_address >= map.length || backup_size > map.length - relative_address {
+            return Err(MemoryError::UnmappedRange);
+        }
+        let base = usize::try_from(map.start_address).map_err(|_| MemoryError::InvalidRange)?;
+        let address = base
+            .checked_add(relative_address)
+            .ok_or(MemoryError::InvalidRange)?;
+        unsafe { Self::try_from_absolute(address, backup_size) }
+    }
 
-        obj.address = address;
-        obj.size = backup_size;
-        obj.orig_code.resize(backup_size, 0);
-
-        mem_read(
-            obj.orig_code.as_mut_ptr() as *mut c_void,
-            obj.address as *const c_void,
-            obj.size,
-        );
-
-        obj
+    /// Compatibility constructor. Failed snapshots produce an invalid backup.
+    ///
+    /// # Safety
+    /// See [`Self::try_from_map`].
+    pub unsafe fn from_map(map: &ProcMap, relative_address: usize, backup_size: usize) -> Self {
+        unsafe { Self::try_from_map(map, relative_address, backup_size) }.unwrap_or_default()
     }
 
     pub fn is_valid(&self) -> bool {
@@ -79,28 +98,55 @@ impl MemoryBackup {
         self.address
     }
 
-    pub fn restore(&self) -> bool {
+    /// Restores the owned snapshot to the target process address.
+    ///
+    /// # Safety
+    /// The target mapping must remain stable and identify the original target.
+    pub unsafe fn try_restore(&self) -> Result<(), MemoryError> {
         if !self.is_valid() {
-            return false;
+            return Err(MemoryError::InvalidInput);
         }
-        mem_write(
-            self.address as *mut c_void,
-            self.orig_code.as_ptr() as *const c_void,
-            self.size,
-        )
+        unsafe {
+            try_mem_write(
+                self.address as *mut c_void,
+                self.orig_code.as_ptr().cast(),
+                self.size,
+            )
+        }
     }
 
-    pub fn get_curr_bytes(&self) -> String {
+    /// Compatibility wrapper for [`Self::try_restore`].
+    ///
+    /// # Safety
+    /// See [`Self::try_restore`].
+    pub unsafe fn restore(&self) -> bool {
+        unsafe { self.try_restore() }.is_ok()
+    }
+
+    /// Reads the current bytes from the target.
+    ///
+    /// # Safety
+    /// The target mapping must remain stable for the duration of the read.
+    pub unsafe fn try_get_curr_bytes(&self) -> Result<String, MemoryError> {
         if !self.is_valid() {
-            return String::new();
+            return Err(MemoryError::InvalidInput);
         }
-        read_hex_str(self.address, self.size)
+        unsafe { try_read2hexstr(self.address as *const c_void, self.size) }
+    }
+
+    /// Compatibility wrapper for [`Self::try_get_curr_bytes`].
+    ///
+    /// # Safety
+    /// See [`Self::try_get_curr_bytes`].
+    pub unsafe fn get_curr_bytes(&self) -> String {
+        unsafe { self.try_get_curr_bytes() }.unwrap_or_default()
     }
 
     pub fn get_orig_bytes(&self) -> String {
-        if !self.is_valid() {
-            return String::new();
+        if self.is_valid() {
+            crate::includes::kittymemory::to_hex(&self.orig_code)
+        } else {
+            String::new()
         }
-        crate::includes::kittymemory::kitty_utils::to_hex(&self.orig_code)
     }
 }
