@@ -1,11 +1,21 @@
-
 pub mod kitty_arm64 {
     pub fn bit_from(insn: u32, pos: u32) -> i32 {
+        if pos >= u32::BITS {
+            return 0;
+        }
         (((1u32 << pos) & insn) >> pos) as i32
     }
 
     pub fn bits_from(insn: u32, pos: u32, l: u32) -> i32 {
-        ((insn >> pos) & ((1u32 << l) - 1)) as i32
+        if pos >= u32::BITS || l == 0 {
+            return 0;
+        }
+        let shifted = insn >> pos;
+        if l >= u32::BITS - pos {
+            shifted as i32
+        } else {
+            (shifted & ((1u32 << l) - 1)) as i32
+        }
     }
 
     pub fn is_insn_adr(insn: u32) -> bool {
@@ -90,16 +100,8 @@ pub mod kitty_arm64 {
 }
 
 pub use kitty_arm64::{
-    bit_from,
-    bits_from,
-    decode_addsub_imm,
-    decode_adr_imm,
-    decode_ldrstr_uimm,
-    is_insn_adr,
-    is_insn_adrp,
-    is_insn_ld,
-    is_insn_ldst,
-    is_insn_ldst_uimm,
+    bit_from, bits_from, decode_addsub_imm, decode_adr_imm, decode_ldrstr_uimm, is_insn_adr,
+    is_insn_adrp, is_insn_ld, is_insn_ldst, is_insn_ldst_uimm,
 };
 
 #[cfg(test)]
@@ -110,6 +112,8 @@ mod tests {
     fn test_bit_bits() {
         assert_eq!(bit_from(0b1010, 1), 1); // second bit is 1
         assert_eq!(bits_from(0b1111000, 3, 4), 0b1111);
+        assert_eq!(bit_from(u32::MAX, u32::BITS), 0);
+        assert_eq!(bits_from(u32::MAX, 0, u32::BITS), -1);
+        assert_eq!(bits_from(u32::MAX, u32::BITS, 1), 0);
     }
-
 }
