@@ -11,7 +11,6 @@ pub enum Theme {
 
 pub fn apply_theme(theme: Theme) -> bool {
     if !super::context::is_active() || super::frame::is_frame_active() {
-        log::warn!("Unable to apply ImGui theme outside an initialized, idle context");
         return false;
     }
     unsafe { ffi::ImGui_ApplyTheme(theme as i32) }

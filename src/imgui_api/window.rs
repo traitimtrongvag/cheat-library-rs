@@ -25,10 +25,7 @@ pub enum WindowCondition {
 pub fn begin_window(name: &str, p_open: Option<&mut bool>, flags: i32) -> bool {
     match try_begin_window(name, p_open, flags) {
         Ok(visible) => visible,
-        Err(error) => {
-            log::warn!("Unable to begin ImGui window: {error}");
-            false
-        }
+        Err(_) => false,
     }
 }
 
@@ -62,10 +59,7 @@ pub fn end_window() {
 pub fn begin_child(str_id: &str, width: f32, height: f32, border: bool, flags: i32) -> bool {
     match try_begin_child(str_id, width, height, border, flags) {
         Ok(visible) => visible,
-        Err(error) => {
-            log::warn!("Unable to begin ImGui child: {error}");
-            false
-        }
+        Err(_) => false,
     }
 }
 
@@ -94,8 +88,7 @@ pub fn end_child() {
 }
 
 fn legacy_frame_active() -> bool {
-    if let Err(error) = require_legacy_frame() {
-        log::warn!("Unable to access ImGui window scope: {error}");
+    if require_legacy_frame().is_err() {
         false
     } else {
         true

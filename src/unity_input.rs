@@ -5,7 +5,7 @@ use crate::imgui_api::platform::android::{TouchEvent, TouchPoint};
 use crate::includes::il2cpp_sdk as sdk;
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 const INPUT_NAMESPACE: &str = "UnityEngine";
@@ -24,9 +24,6 @@ static GET_TOUCH_METHOD: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static GET_TOUCH_METHOD_INFO: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static HOOK_INSTALL_LOCK: Mutex<()> = Mutex::new(());
 static TOUCH_TRACKER: Mutex<UnityTouchTracker> = Mutex::new(UnityTouchTracker::new());
-static TOUCH_COUNT_ENTRY_LOGGED: AtomicBool = AtomicBool::new(false);
-static MOUSE_BUTTON_ENTRY_LOGGED: AtomicBool = AtomicBool::new(false);
-static GET_TOUCH_RESULT_LOGGED: AtomicBool = AtomicBool::new(false);
 
 type GetTouchCountFn = unsafe extern "C" fn(*const c_void) -> i32;
 type GetMouseButtonFn = unsafe extern "C" fn(i32, *const c_void) -> bool;
@@ -206,9 +203,6 @@ pub(crate) fn initialize() {
     {
         GET_TOUCH_METHOD.store(touch_address, Ordering::Release);
         GET_TOUCH_METHOD_INFO.store(touch_info, Ordering::Release);
-        log::info!(
-            "[unity-input] GetTouch will be called directly from get_touchCount (method={touch_address:?})"
-        );
         if ORIGINAL_GET_TOUCH_COUNT.load(Ordering::Acquire).is_null() {
             install_hook(
                 "get_touchCount",
@@ -217,22 +211,13 @@ pub(crate) fn initialize() {
                 &ORIGINAL_GET_TOUCH_COUNT,
             );
         }
-    } else {
-        log::warn!(
-            "[unity-input] get_touchCount hook skipped because its method or GetTouch metadata \
-             could not be resolved by name; no RVA fallback is configured"
-        );
     }
 }
 
 fn find_input_image() -> Option<String> {
     let images = sdk::get_loaded_image_names();
     if images.is_empty() {
-        log::warn!("[unity-input] no IL2CPP images were available for input API discovery");
         return None;
-    }
-    for image in &images {
-        log::info!("[unity-input] loaded IL2CPP image: {image}");
     }
 
     let mut input_classes = Vec::new();
@@ -240,14 +225,8 @@ fn find_input_image() -> Option<String> {
         if sdk::get_class_if_exists(image, INPUT_NAMESPACE, INPUT_CLASS).is_none() {
             continue;
         }
-        log::info!("[unity-input] found {INPUT_NAMESPACE}.{INPUT_CLASS} in {image}");
         let methods = sdk::get_class_method_signatures(image, INPUT_NAMESPACE, INPUT_CLASS)
             .unwrap_or_default();
-        for (name, argument_count) in &methods {
-            log::info!(
-                "[unity-input] {image} {INPUT_NAMESPACE}.{INPUT_CLASS}::{name} args={argument_count}"
-            );
-        }
         let has_expected_methods = [
             ("get_touchCount", 0),
             ("GetMouseButton", 1),
@@ -270,65 +249,29 @@ fn find_input_image() -> Option<String> {
             )
         });
         let (image, _) = input_classes.remove(0);
-        log::info!("[unity-input] using legacy Unity input class from image {image}");
         return Some(image);
     }
 
-    let mut input_system_classes = Vec::new();
     for image in &images {
         for class_name in ["InputSystem", "Touchscreen"] {
             if sdk::get_class_if_exists(image, INPUT_SYSTEM_NAMESPACE, class_name).is_none() {
                 continue;
             }
-            log::info!("[unity-input] found {INPUT_SYSTEM_NAMESPACE}.{class_name} in {image}");
-            input_system_classes.push(format!("{INPUT_SYSTEM_NAMESPACE}.{class_name}"));
-            if let Some(methods) =
-                sdk::get_class_method_signatures(image, INPUT_SYSTEM_NAMESPACE, class_name)
-            {
-                for (name, argument_count) in methods {
-                    log::info!(
-                        "[unity-input] {image} {INPUT_SYSTEM_NAMESPACE}.{class_name}::{name} args={argument_count}"
-                    );
-                }
-            }
+            let _ = sdk::get_class_method_signatures(image, INPUT_SYSTEM_NAMESPACE, class_name);
         }
     }
-    if input_system_classes.is_empty() {
-        log::warn!(
-            "[unity-input] UnityEngine.Input was not found; no UnityEngine.InputSystem classes \
-             were found in loaded images"
-        );
-    } else {
-        log::warn!(
-            "[unity-input] UnityEngine.Input was not found; new Input System classes detected: {}",
-            input_system_classes.join(", ")
-        );
-    }
+
     None
 }
 
 fn resolve_method(image_name: &str, name: &str, argument_count: i32) -> Option<*mut c_void> {
-    match crate::includes::il2cpp_sdk::get_method_offset(
+    crate::includes::il2cpp_sdk::get_method_offset(
         image_name,
         INPUT_NAMESPACE,
         INPUT_CLASS,
         name,
         argument_count,
-    ) {
-        Some(address) => {
-            log::info!(
-                "[unity-input] resolved {image_name}!UnityEngine.Input.{name}/{argument_count} at {address:?}"
-            );
-            Some(address)
-        }
-        None => {
-            log::warn!(
-                "[unity-input] could not resolve {image_name}!UnityEngine.Input.{name}/{argument_count} \
-                 by name"
-            );
-            None
-        }
-    }
+    )
 }
 
 fn install_hook(
@@ -342,21 +285,14 @@ fn install_hook(
     } {
         Ok(original_function) => {
             original.store(original_function.as_ptr(), Ordering::Release);
-            log::info!(
-                "[unity-input] installed UnityEngine.Input.{name} hook at {address:?}; original={:?}",
-                original_function.as_ptr()
-            );
         }
         Err(error) => {
-            log::warn!("[unity-input] failed to install UnityEngine.Input.{name} hook: {error}");
+            log::error!("[unity-input] failed to install UnityEngine.Input.{name} hook: {error}");
         }
     }
 }
 
 unsafe extern "C" fn hooked_get_touch_count(method_info: *const c_void) -> i32 {
-    if !TOUCH_COUNT_ENTRY_LOGGED.swap(true, Ordering::AcqRel) {
-        log::info!("[unity-input] get_touchCount callback entered (method_info={method_info:?})");
-    }
     let original = load_original(&ORIGINAL_GET_TOUCH_COUNT);
     if original.is_null() {
         log::error!("[unity-input] get_touchCount original function is unavailable");
@@ -372,21 +308,12 @@ unsafe extern "C" fn hooked_get_touch_count(method_info: *const c_void) -> i32 {
     let touch_method = GET_TOUCH_METHOD.load(Ordering::Acquire);
     let touch_method_info = GET_TOUCH_METHOD_INFO.load(Ordering::Acquire);
     if touch_method.is_null() || touch_method_info.is_null() {
-        log::error!("[unity-input] GetTouch method is unavailable");
+        log::error!("[unity-input] GetTouch method or metadata is unavailable");
         cancel_unity_touch();
         return count;
     }
     let get_touch: GetTouchFn = unsafe { std::mem::transmute(touch_method) };
     let touch = unsafe { get_touch(0, touch_method_info) };
-    if !GET_TOUCH_RESULT_LOGGED.swap(true, Ordering::AcqRel) {
-        log::info!(
-            "[unity-input] GetTouch returned finger={} phase={} position=({}, {})",
-            touch.finger_id,
-            touch.phase,
-            touch.position[0],
-            touch.position[1]
-        );
-    }
     let height = crate::hooks::surface_height();
     if height <= 0 {
         cancel_unity_touch();
@@ -415,7 +342,7 @@ fn process_unity_touch(phase: i32, point: TouchPoint) -> bool {
             captured
         }
         Err(error) => {
-            log::warn!("[unity-input] touch event was not queued: {error}");
+            log::error!("[unity-input] failed to queue touch event: {error}");
             tracker.reset();
             false
         }
@@ -430,7 +357,7 @@ fn cancel_unity_touch() {
     match queue_unity_touch_event(event) {
         Ok(captured) => tracker.last_captured = captured,
         Err(error) => {
-            log::warn!("[unity-input] touch cancellation was not queued: {error}");
+            log::error!("[unity-input] failed to queue touch cancellation: {error}");
             tracker.reset();
         }
     }
@@ -465,11 +392,6 @@ pub(crate) fn reset_touch_state() {
 }
 
 unsafe extern "C" fn hooked_get_mouse_button(button: i32, method_info: *const c_void) -> bool {
-    if !MOUSE_BUTTON_ENTRY_LOGGED.swap(true, Ordering::AcqRel) {
-        log::info!(
-            "[unity-input] GetMouseButton callback entered (button={button}, method_info={method_info:?})"
-        );
-    }
     let original = load_original(&ORIGINAL_GET_MOUSE_BUTTON);
     if original.is_null() {
         log::error!("[unity-input] GetMouseButton original function is unavailable");

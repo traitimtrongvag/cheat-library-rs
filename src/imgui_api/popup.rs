@@ -4,9 +4,7 @@ use super::{
 };
 
 pub fn open_popup(str_id: &str) {
-    if let Err(error) = try_open_popup(str_id) {
-        log::warn!("Unable to open ImGui popup: {error}");
-    }
+    let _ = try_open_popup(str_id);
 }
 
 pub fn try_open_popup(str_id: &str) -> Result<(), UiError> {
@@ -21,10 +19,7 @@ pub fn try_open_popup(str_id: &str) -> Result<(), UiError> {
 pub fn begin_popup_modal(name: &str, p_open: Option<&mut bool>, flags: i32) -> bool {
     match try_begin_popup_modal(name, p_open, flags) {
         Ok(open) => open,
-        Err(error) => {
-            log::warn!("Unable to begin ImGui popup: {error}");
-            false
-        }
+        Err(_) => false,
     }
 }
 
@@ -47,8 +42,7 @@ pub fn try_begin_popup_modal(
 
 #[deprecated(note = "use Ui::popup_modal to balance the popup scope")]
 pub fn end_popup() {
-    if let Err(error) = require_legacy_frame() {
-        log::warn!("Unable to end ImGui popup: {error}");
+    if require_legacy_frame().is_err() {
         return;
     }
     unsafe { ffi::ImGui_EndPopup() }

@@ -101,8 +101,7 @@ pub extern "C" fn cheat_library_rs_save_menu_config(volume_shortcut: bool, hide_
     };
     match crate::config::save_menu_config(&config) {
         Ok(()) => STATUS_OK,
-        Err(error) => {
-            log::warn!("Unable to save menu config through C ABI: {error}");
+        Err(_) => {
             ERROR_OPERATION_FAILED
         }
     }
@@ -122,8 +121,7 @@ pub extern "C" fn cheat_library_rs_load_menu_config(
             *hide_icon = config.hide_icon;
             STATUS_OK
         },
-        Err(error) => {
-            log::warn!("Unable to load menu config through C ABI: {error}");
+        Err(_) => {
             ERROR_OPERATION_FAILED
         }
     }
@@ -133,8 +131,7 @@ pub extern "C" fn cheat_library_rs_load_menu_config(
 pub extern "C" fn cheat_library_rs_delete_menu_config() -> i32 {
     match crate::config::delete_menu_config() {
         Ok(()) => STATUS_OK,
-        Err(error) => {
-            log::warn!("Unable to delete menu config through C ABI: {error}");
+        Err(_) => {
             ERROR_OPERATION_FAILED
         }
     }
@@ -151,8 +148,7 @@ pub extern "C" fn cheat_library_rs_open_url(url: *const c_char) -> i32 {
     };
     match crate::includes::open_url(url) {
         Ok(()) => STATUS_OK,
-        Err(error) => {
-            log::warn!("Unable to open URL through C ABI: {error}");
+        Err(_) => {
             ERROR_OPERATION_FAILED
         }
     }
@@ -263,8 +259,7 @@ unsafe fn queue_native_android_input_event(event: *mut c_void) -> i32 {
                 Err(crate::imgui_api::AndroidInputError::ContextUnavailable) => {
                     STATUS_INPUT_IGNORED
                 }
-                Err(error) => {
-                    log::warn!("Unable to queue Android key event: {error}");
+                Err(_) => {
                     ERROR_OPERATION_FAILED
                 }
             }
@@ -344,7 +339,6 @@ pub unsafe extern "C" fn cheat_library_rs_touch_event(
     pointer_count: usize,
 ) -> i32 {
     let Some(action) = decode_android_touch_action(action) else {
-        log::warn!("Rejecting unknown C ABI touch action: {action}");
         queue_touch_cancellation();
         return ERROR_INVALID_ARGUMENT;
     };
@@ -359,8 +353,7 @@ pub unsafe extern "C" fn cheat_library_rs_touch_event(
         AndroidTouchAction::Move => {
             let points = match unsafe { read_touch_points(pointers, pointer_count) } {
                 Ok(points) => points,
-                Err(error) => {
-                    log::warn!("Rejecting malformed C ABI touch event: {error}");
+                Err(_) => {
                     queue_touch_cancellation();
                     return ERROR_INVALID_ARGUMENT;
                 }
@@ -374,16 +367,14 @@ pub unsafe extern "C" fn cheat_library_rs_touch_event(
         AndroidTouchAction::PointerUp => {
             let points = match unsafe { read_touch_points(pointers, pointer_count) } {
                 Ok(points) => points,
-                Err(error) => {
-                    log::warn!("Rejecting malformed C ABI touch event: {error}");
+                Err(_) => {
                     queue_touch_cancellation();
                     return ERROR_INVALID_ARGUMENT;
                 }
             };
             let remaining = match without_lifted_pointer(points, pointer_id) {
                 Ok(remaining) => remaining,
-                Err(error) => {
-                    log::warn!("Rejecting malformed C ABI touch event: {error}");
+                Err(_) => {
                     queue_touch_cancellation();
                     return ERROR_INVALID_ARGUMENT;
                 }
@@ -421,14 +412,7 @@ pub unsafe extern "C" fn cheat_library_rs_queue_committed_text_utf16(
     match crate::imgui_api::platform::android::queue_committed_text_utf16(text) {
         Ok(()) => STATUS_OK,
         Err(crate::imgui_api::AndroidInputError::InvalidText) => ERROR_INVALID_ARGUMENT,
-        Err(crate::imgui_api::AndroidInputError::TextQueueFull) => {
-            log::warn!("Committed Android text queue is full");
-            ERROR_OPERATION_FAILED
-        }
-        Err(error) => {
-            log::warn!("Unable to queue committed Android text: {error}");
-            ERROR_OPERATION_FAILED
-        }
+        Err(_) => ERROR_OPERATION_FAILED,
     }
 }
 
@@ -436,16 +420,13 @@ fn dispatch_touch_event(event: TouchEvent<'_>) -> i32 {
     match hooks::queue_touch_event(event) {
         Ok(true) => STATUS_TOUCH_CAPTURED,
         Ok(false) => STATUS_TOUCH_PASSTHROUGH,
-        Err(error) => {
-            log::warn!("C ABI touch event was not queued: {error}");
-            ERROR_OPERATION_FAILED
-        }
+        Err(_) => ERROR_OPERATION_FAILED,
     }
 }
 
 fn queue_touch_cancellation() {
     if let Err(error) = hooks::queue_touch_event(TouchEvent::Cancel) {
-        log::warn!("Unable to cancel C ABI touch stream: {error}");
+        log::error!("Unable to cancel C ABI touch stream: {error}");
     }
 }
 

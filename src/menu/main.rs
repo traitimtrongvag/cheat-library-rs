@@ -146,7 +146,7 @@ pub(crate) fn render(
     if !CONFIG_LOADED.with(|loaded| loaded.replace(true)) {
         match crate::config::load_menu_config() {
             Ok(config) => MenuState::apply_config(config),
-            Err(error) => log::warn!("Unable to load menu config: {error}"),
+            Err(_) => {}
         }
     }
     let delta_time = ui.delta_time()?.clamp(0.0, 0.1);
@@ -499,10 +499,7 @@ fn draw_tab_contents(
         6 => draw_settings(ui, state, menu_width, display),
         7 => {
             let package_info = state.game_package_info.get_or_insert_with(|| {
-                crate::helper::game_package_info().map_err(|error| {
-                    log::warn!("Unable to retrieve game package information: {error}");
-                    error
-                })
+                crate::helper::game_package_info()
             });
             match package_info {
                 Ok(info) => {
@@ -541,7 +538,7 @@ fn draw_settings(
                 state.profile_saved = true;
                 state.show_save_success = true;
             }
-            Err(error) => log::warn!("Unable to save menu config: {error}"),
+            Err(_) => {}
         }
     }
     ui.with_disabled(!state.profile_saved, |ui| {
@@ -595,7 +592,7 @@ fn draw_settings_popups(
                         state.show_delete_confirm = false;
                         state.show_delete_success = true;
                     }
-                    Err(error) => log::warn!("Unable to delete menu config: {error}"),
+                    Err(_) => {}
                 }
                 ui.close_current_popup()?;
             }

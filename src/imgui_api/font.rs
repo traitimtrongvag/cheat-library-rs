@@ -149,9 +149,7 @@ fn push_font_inner(font: FontId) -> Result<(), FontError> {
 
 #[deprecated(note = "use Ui::with_font to balance the font stack")]
 pub fn pop_font() {
-    if let Err(error) = pop_font_inner() {
-        log::warn!("Unable to pop ImGui font: {error}");
-    }
+    let _ = pop_font_inner();
 }
 
 #[deprecated(note = "use Ui::with_font to balance the font stack")]
@@ -197,9 +195,7 @@ struct FontPopGuard;
 
 impl Drop for FontPopGuard {
     fn drop(&mut self) {
-        if let Err(error) = pop_font_inner() {
-            log::warn!("Unable to restore ImGui font stack: {error}");
-        }
+        let _ = pop_font_inner();
     }
 }
 

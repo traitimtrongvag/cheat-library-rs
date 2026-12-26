@@ -1,11 +1,9 @@
 use jni::objects::{JObject, JValue};
 use jni::{JNIEnv, JavaVM};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 static JVM: OnceLock<JavaVM> = OnceLock::new();
 static LAST_VOLUME: Mutex<Option<i32>> = Mutex::new(None);
-static VOLUME_READ_WARNING: AtomicBool = AtomicBool::new(false);
 
 pub(crate) enum VolumeChange {
     Up,
@@ -33,16 +31,8 @@ pub(crate) unsafe fn initialize(vm: *mut jni::sys::JavaVM) -> Result<(), String>
 
 pub(crate) fn media_volume_change() -> Option<VolumeChange> {
     let volume = match read_media_volume() {
-        Ok(volume) => {
-            VOLUME_READ_WARNING.store(false, Ordering::Release);
-            volume
-        }
-        Err(error) => {
-            if !VOLUME_READ_WARNING.swap(true, Ordering::AcqRel) {
-                log::warn!("Unable to read Android media volume: {error}");
-            }
-            return None;
-        }
+        Ok(volume) => volume,
+        Err(_) => return None,
     };
 
     let mut last_volume = LAST_VOLUME

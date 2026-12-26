@@ -52,9 +52,7 @@ const NATIVE_ABI: &str = std::env::consts::ARCH;
 pub fn init_jvm(vm: &JavaVM) {
     match unsafe { JavaVM::from_raw(vm.get_java_vm_pointer()) } {
         Ok(vm) => {
-            if JVM.set(vm).is_err() {
-                log::debug!("JNI helpers already have a JavaVM");
-            }
+            let _ = JVM.set(vm);
         }
         Err(error) => log::error!("Unable to initialize JNI helpers: {error}"),
     }
@@ -109,9 +107,8 @@ pub fn get_global_context<'local>(env: &mut JNIEnv<'local>) -> Option<JObject<'l
     });
     match result {
         Ok(context) => Some(context),
-        Err(error) => {
+        Err(_) => {
             clear_pending_exception(env);
-            log::debug!("Android application context is unavailable: {error}");
             None
         }
     }

@@ -363,7 +363,7 @@ pub unsafe fn hook_il2cpp_without_original(
     unsafe { hook_address_without_original(target, replacement) }
 }
 
-/// Like [`hook_il2cpp_with_original`], while logging the resolution and result.
+/// Compatibility wrapper around [`hook_il2cpp_with_original`].
 ///
 /// # Safety
 /// Has the same safety requirements as [`hook_il2cpp_with_original`].
@@ -375,7 +375,7 @@ pub unsafe fn hook_il2cpp_logged(
     argument_count: i32,
     replacement: *mut c_void,
 ) -> Result<NonNull<c_void>> {
-    let result = unsafe {
+    unsafe {
         hook_il2cpp_with_original(
             image,
             namespace,
@@ -384,18 +384,7 @@ pub unsafe fn hook_il2cpp_logged(
             argument_count,
             replacement,
         )
-    };
-    match &result {
-        Ok(original) => log::info!(
-            "[HOOKAU] {image} | ns='{namespace}' | class='{class_name}' | \
-             method='{method}' | args={argument_count} => original={original:?} (OK)"
-        ),
-        Err(error) => log::error!(
-            "[HOOKAU] {image} | ns='{namespace}' | class='{class_name}' | \
-             method='{method}' | args={argument_count} => {error}"
-        ),
     }
-    result
 }
 
 fn normalized_hex(hex: &str) -> Result<String> {

@@ -47,8 +47,6 @@ static IL2CPP_INIT_HANDLE: AtomicUsize = AtomicUsize::new(0);
 static IL2CPP_INIT_HOOK_LOCK: Mutex<()> = Mutex::new(());
 static IL2CPP_INITIALIZED_AT: OnceLock<Instant> = OnceLock::new();
 static IL2CPP_LIBRARY_SEEN_AT: OnceLock<Instant> = OnceLock::new();
-static IL2CPP_BASE_LOGGED: AtomicBool = AtomicBool::new(false);
-static IL2CPP_MAPPINGS_LOGGED: AtomicBool = AtomicBool::new(false);
 
 type AssemblyGetImage = unsafe extern "C" fn(*const c_void) -> *const c_void;
 type DomainGet = unsafe extern "C" fn() -> *mut c_void;
@@ -385,7 +383,6 @@ fn install_il2cpp_init_hook(libname: &str) -> Result<(), Il2CppAttachError> {
     IL2CPP_INIT_ORIGINAL.store(original.as_ptr(), Ordering::Release);
     IL2CPP_INIT_HANDLE.store(handle as usize, Ordering::Release);
     IL2CPP_INIT_HOOK_INSTALLED.store(true, Ordering::Release);
-    log::info!("Installed il2cpp_init completion hook");
     Ok(())
 }
 
@@ -434,32 +431,7 @@ fn il2cpp_base_for_library(libname: &str) -> usize {
         return 0;
     };
 
-    if libname == DEFAULT_IL2CPP_LIBRARY
-        && !IL2CPP_BASE_LOGGED.swap(true, Ordering::AcqRel)
-    {
-        log::info!("[il2cpp] ELF load base for {libname} from dlpi_addr: {base:#x}");
-    }
-    log_library_mappings_once(libname);
     base
-}
-
-fn log_library_mappings_once(libname: &str) {
-    if IL2CPP_MAPPINGS_LOGGED.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let Ok(file) = File::open("/proc/self/maps") else {
-        log::warn!("[il2cpp] unable to open /proc/self/maps for {libname} mapping dump");
-        return;
-    };
-    for line in BufReader::new(file).lines().map_while(Result::ok) {
-        if !line.contains(libname) {
-            continue;
-        }
-        let mut fields = line.split_whitespace();
-        let range = fields.next().unwrap_or("unknown-range");
-        let permissions = fields.next().unwrap_or("????");
-        log::debug!("[il2cpp] {libname} mapping {range} {permissions}");
-    }
 }
 
 fn mapping_end(address: usize, permission: u8) -> Option<usize> {
@@ -513,37 +485,6 @@ fn is_readable_range(address: usize, length: usize) -> bool {
     mapping_contains_range(address, length, b'r')
 }
 
-fn mapping_description(address: usize) -> String {
-    if address == 0 {
-        return "null pointer".to_owned();
-    }
-    let Ok(file) = File::open("/proc/self/maps") else {
-        return "/proc/self/maps unavailable".to_owned();
-    };
-    for line in BufReader::new(file).lines().map_while(Result::ok) {
-        let mut fields = line.split_whitespace();
-        let Some(range) = fields.next() else {
-            continue;
-        };
-        let Some(permissions) = fields.next() else {
-            continue;
-        };
-        let Some((start, finish)) = range.split_once('-') else {
-            continue;
-        };
-        let (Ok(start), Ok(finish)) = (
-            usize::from_str_radix(start, 16),
-            usize::from_str_radix(finish, 16),
-        ) else {
-            continue;
-        };
-        if address >= start && address < finish {
-            return format!("{range} {permissions}");
-        }
-    }
-    "not found in /proc/self/maps".to_owned()
-}
-
 fn is_executable_address(address: usize) -> bool {
     mapping_contains_range(address, 1, b'x')
 }
@@ -566,7 +507,6 @@ unsafe fn runtime_c_string(pointer: *const i8) -> Option<Vec<u8>> {
 
 unsafe fn domain_assemblies(
     runtime: &RuntimeApi,
-    operation: &str,
     retry_for: Duration,
 ) -> Option<(*mut *mut c_void, usize)> {
     let retry_count = (retry_for.as_millis() / DOMAIN_ASSEMBLY_RETRY_INTERVAL.as_millis()) as usize;
@@ -574,44 +514,27 @@ unsafe fn domain_assemblies(
         let domain = (runtime.domain_get)();
         let domain_readable = !domain.is_null()
             && is_readable_range(domain as usize, std::mem::size_of::<*mut c_void>());
-        log::debug!(
-            "[il2cpp] il2cpp_domain_get for {operation}: domain={domain:p} null={} readable={domain_readable}",
-            domain.is_null()
-        );
-        if domain.is_null() {
+        if !domain_readable {
             if attempt < retry_count {
                 thread::sleep(DOMAIN_ASSEMBLY_RETRY_INTERVAL);
                 continue;
             }
             break;
         }
-        if !domain_readable {
-            log::warn!(
-                "[il2cpp] non-null domain for {operation} failed /proc readability check: \
-                 address={domain:p} size={} maps={}",
-                std::mem::size_of::<*mut c_void>(),
-                mapping_description(domain as usize)
-            );
-        }
-
         let mut count = 0usize;
         let assemblies = (runtime.domain_get_assemblies)(domain, &mut count);
-        log::debug!(
-            "[il2cpp] il2cpp_domain_get_assemblies for {operation}: \
-             domain={domain:p} assemblies={assemblies:p} count={count}"
-        );
 
         let Some(byte_count) = count.checked_mul(std::mem::size_of::<*mut c_void>()) else {
-            log::error!("[il2cpp] assembly array size overflowed for {operation}: count={count}");
             return None;
         };
         if count == 0 || assemblies.is_null() {
-            log::debug!(
-                "[il2cpp] assemblies unavailable for {operation}: \
-                 pointer={assemblies:p} size={byte_count} pointer_is_null={} count={count} maps={}",
-                assemblies.is_null(),
-                mapping_description(assemblies as usize)
-            );
+            if attempt < retry_count {
+                thread::sleep(DOMAIN_ASSEMBLY_RETRY_INTERVAL);
+                continue;
+            }
+            break;
+        }
+        if !is_readable_range(assemblies as usize, byte_count) {
             if attempt < retry_count {
                 thread::sleep(DOMAIN_ASSEMBLY_RETRY_INTERVAL);
                 continue;
@@ -619,28 +542,9 @@ unsafe fn domain_assemblies(
             break;
         }
 
-        if !is_readable_range(assemblies as usize, byte_count) {
-            log::warn!(
-                "[il2cpp] assembly array failed /proc readability check for {operation}: \
-                 pointer={assemblies:p} size={byte_count} count={count} pointer_is_null={} maps={}",
-                assemblies.is_null(),
-                mapping_description(assemblies as usize)
-            );
-            let first_assembly = unsafe { assemblies.read() };
-            log::warn!(
-                "[il2cpp] first assembly pointer for {operation}: \
-                 pointer={first_assembly:p} pointer_is_null={} maps={}",
-                first_assembly.is_null(),
-                mapping_description(first_assembly as usize)
-            );
-        }
         return Some((assemblies, count));
     }
 
-    log::error!(
-        "[il2cpp] domain assemblies unavailable for {operation} after {}ms",
-        retry_count * 200
-    );
     None
 }
 
@@ -834,7 +738,6 @@ pub fn last_attach_error() -> Option<String> {
 
 pub fn get_image(image_name: &str) -> Option<*mut std::ffi::c_void> {
     if !is_il2cpp_ready() {
-        log::error!("Cannot resolve IL2CPP image {image_name}: runtime is not ready");
         return None;
     }
     if let Some(image) = CACHE_IMAGES
@@ -848,9 +751,7 @@ pub fn get_image(image_name: &str) -> Option<*mut std::ffi::c_void> {
 
     unsafe {
         let runtime = IL2CPP_RUNTIME.get()?;
-        let operation = format!("resolving image {image_name}");
-        let (assemblies, size) =
-            domain_assemblies(runtime, &operation, Duration::ZERO)?;
+        let (assemblies, size) = domain_assemblies(runtime, Duration::ZERO)?;
 
         for i in 0..size {
             let assembly = *assemblies.add(i);
@@ -860,12 +761,10 @@ pub fn get_image(image_name: &str) -> Option<*mut std::ffi::c_void> {
             let img = (runtime.assembly_get_image)(assembly) as *mut c_void;
             if img.is_null() || !is_readable_range(img as usize, std::mem::size_of::<*mut c_void>())
             {
-                log::debug!("il2cpp_assembly_get_image returned null or unreadable image");
                 continue;
             }
             let name_ptr = (runtime.image_get_name)(img);
             if name_ptr.is_null() || !is_readable_range(name_ptr as usize, 1) {
-                log::debug!("il2cpp_image_get_name returned a null or unreadable name");
                 continue;
             }
             let Some(name) = runtime_c_string(name_ptr) else {
@@ -879,14 +778,12 @@ pub fn get_image(image_name: &str) -> Option<*mut std::ffi::c_void> {
                 return Some(img);
             }
         }
-        log::error!("IL2CPP image {image_name} was not found in the loaded assemblies");
         None
     }
 }
 
 pub fn get_loaded_image_names() -> Vec<String> {
     if !is_il2cpp_ready() {
-        log::error!("Cannot enumerate IL2CPP images: runtime is not ready");
         return Vec::new();
     }
     unsafe {
@@ -894,7 +791,7 @@ pub fn get_loaded_image_names() -> Vec<String> {
             return Vec::new();
         };
         let Some((assemblies, count)) =
-            domain_assemblies(runtime, "enumerating loaded images", Duration::from_secs(5))
+            domain_assemblies(runtime, Duration::from_secs(5))
         else {
             return Vec::new();
         };
@@ -938,7 +835,6 @@ pub fn get_class(
         return None;
     }
     if !is_il2cpp_ready() {
-        log::error!("Cannot resolve IL2CPP class {namespace}.{class_name}: runtime is not ready");
         return None;
     }
     let sig = (
@@ -974,7 +870,6 @@ pub fn get_class(
         );
         if klass.is_null() || !is_readable_range(klass as usize, std::mem::size_of::<*mut c_void>())
         {
-            log::error!("il2cpp_class_from_name returned null for {namespace}.{class_name}");
             return None;
         }
 
@@ -1038,12 +933,7 @@ pub unsafe fn create_array(
     let klass = get_class(image_name, namespace, class_name)?;
     let runtime = IL2CPP_RUNTIME.get()?;
     let array = (runtime.array_new)(klass, length);
-    if array.is_null() {
-        log::error!("il2cpp_array_new returned null for {class_name}");
-        None
-    } else {
-        Some(array)
-    }
+    (!array.is_null()).then_some(array)
 }
 
 /// Allocates an IL2CPP object through the active runtime.
@@ -1061,12 +951,7 @@ pub unsafe fn new_class_object(
     let klass = get_class(image_name, namespace, class_name)?;
     let runtime = IL2CPP_RUNTIME.get()?;
     let object = (runtime.object_new)(klass);
-    if object.is_null() {
-        log::error!("il2cpp_object_new returned null for {class_name}");
-        None
-    } else {
-        Some(object)
-    }
+    (!object.is_null()).then_some(object)
 }
 
 pub fn get_field_offset(
@@ -1079,7 +964,6 @@ pub fn get_field_offset(
         return None;
     }
     if !is_il2cpp_ready() {
-        log::error!("Cannot resolve IL2CPP field {field_name}: runtime is not ready");
         return None;
     }
     let sig = (
@@ -1105,13 +989,9 @@ pub fn get_field_offset(
         let field = (runtime.class_get_field_from_name)(klass, field_cstr.as_ptr().cast());
 
         if field.is_null() {
-            log::error!("il2cpp_class_get_field_from_name returned null for {field_name}");
             return None;
         }
         if !is_readable_range(field as usize, std::mem::size_of::<*mut c_void>()) {
-            log::error!(
-                "il2cpp_class_get_field_from_name returned an unreadable field for {field_name}"
-            );
             return None;
         }
 
@@ -1137,7 +1017,6 @@ pub fn get_method_offset(
         return None;
     }
     if !is_il2cpp_ready() {
-        log::error!("Cannot resolve IL2CPP method {method_name}: runtime is not ready");
         return None;
     }
     let sig = (
@@ -1165,7 +1044,6 @@ pub fn get_method_offset(
             (runtime.class_get_method_from_name)(klass, method_cstr.as_ptr().cast(), args_count);
 
         if method_ptr.is_null() {
-            log::error!("il2cpp_class_get_method_from_name returned null for {method_name}");
             return None;
         }
 
@@ -1200,7 +1078,6 @@ pub fn get_method_info(
         return None;
     }
     if !is_il2cpp_ready() {
-        log::error!("Cannot resolve IL2CPP method metadata for {method_name}: runtime is not ready");
         return None;
     }
     let key = (
@@ -1230,9 +1107,6 @@ pub fn get_method_info(
         if method.is_null()
             || !is_readable_range(method as usize, std::mem::size_of::<*mut c_void>())
         {
-            log::error!(
-                "il2cpp_class_get_method_from_name returned invalid metadata for {namespace}.{class_name}"
-            );
             return None;
         }
         CACHE_METHOD_INFOS_BY_IMAGE
@@ -1261,9 +1135,6 @@ pub fn get_method_info_any_image(
         return None;
     }
     if !is_il2cpp_ready() {
-        log::error!(
-            "Cannot resolve IL2CPP method metadata for {method_name}: runtime is not ready"
-        );
         return None;
     }
     let key = (
@@ -1282,8 +1153,7 @@ pub fn get_method_info_any_image(
 
     unsafe {
         let runtime = IL2CPP_RUNTIME.get()?;
-        let (assemblies, count) =
-            domain_assemblies(runtime, "resolving method metadata", Duration::ZERO)?;
+        let (assemblies, count) = domain_assemblies(runtime, Duration::ZERO)?;
 
         let namespace = CString::new(namespace).ok()?;
         let class_name = CString::new(class_name).ok()?;
@@ -1326,7 +1196,6 @@ pub fn get_method_info_any_image(
             return Some(method);
         }
     }
-    log::error!("IL2CPP method metadata was not found for {namespace}.{class_name}::{method_name}");
     None
 }
 
@@ -1344,7 +1213,6 @@ pub unsafe fn runtime_invoke(
     args: *mut *mut c_void,
 ) -> Result<*mut c_void, Il2CppInvokeError> {
     if !is_il2cpp_ready() {
-        log::error!("Cannot invoke IL2CPP method: runtime is not ready");
         return Err(Il2CppInvokeError::RuntimeNotAttached);
     }
     if method_info.is_null()
@@ -1520,12 +1388,10 @@ unsafe fn find_method_by_args(
             if parameter.is_null()
                 || !is_readable_range(parameter as usize, std::mem::size_of::<*mut c_void>())
             {
-                log::error!("il2cpp_method_get_param returned a null or unreadable parameter");
                 return true;
             }
             let type_name = get_type_name(parameter);
             if type_name.is_null() {
-                log::error!("il2cpp_type_get_name returned null for a valid parameter type");
                 return true;
             }
             if unsafe { runtime_c_string(type_name) }.as_deref() != Some(requested_type.as_bytes())
@@ -1600,7 +1466,6 @@ pub fn get_class_method_signatures(
     let klass = get_class_if_exists(image_name, namespace, class_name)?;
     let runtime = IL2CPP_RUNTIME.get()?;
     let Some(get_param_count) = runtime.method_get_param_count else {
-        log::warn!("il2cpp_method_get_param_count is unavailable; cannot list method arities");
         return None;
     };
     let mut methods = Vec::new();
@@ -1644,13 +1509,9 @@ pub unsafe fn get_field_value<T: Copy>(
     let field_cstr = CString::new(field_name).ok()?;
     let field = (runtime.class_get_field_from_name)(klass, field_cstr.as_ptr().cast());
     if field.is_null() {
-        log::error!("il2cpp_class_get_field_from_name returned null for {field_name}");
         return None;
     }
     if !is_readable_range(field as usize, std::mem::size_of::<*mut c_void>()) {
-        log::error!(
-            "il2cpp_class_get_field_from_name returned an unreadable field for {field_name}"
-        );
         return None;
     }
     let mut value = std::mem::MaybeUninit::<T>::zeroed();
@@ -1687,13 +1548,9 @@ pub unsafe fn set_field_value<T: Copy>(
     };
     let field = (runtime.class_get_field_from_name)(klass, field_cstr.as_ptr().cast());
     if field.is_null() {
-        log::error!("il2cpp_class_get_field_from_name returned null for {field_name}");
         return false;
     }
     if !is_readable_range(field as usize, std::mem::size_of::<*mut c_void>()) {
-        log::error!(
-            "il2cpp_class_get_field_from_name returned an unreadable field for {field_name}"
-        );
         return false;
     }
     set_value(field, object, (&value as *const T).cast_mut().cast());
@@ -1717,13 +1574,9 @@ pub unsafe fn get_static_field_value<T: Copy>(
     let field_cstr = CString::new(field_name).ok()?;
     let field = (runtime.class_get_field_from_name)(klass, field_cstr.as_ptr().cast());
     if field.is_null() {
-        log::error!("il2cpp_class_get_field_from_name returned null for static field {field_name}");
         return None;
     }
     if !is_readable_range(field as usize, std::mem::size_of::<*mut c_void>()) {
-        log::error!(
-            "il2cpp_class_get_field_from_name returned an unreadable static field for {field_name}"
-        );
         return None;
     }
     let mut value = std::mem::MaybeUninit::<T>::zeroed();
@@ -1755,13 +1608,9 @@ pub unsafe fn set_static_field_value<T: Copy>(
     };
     let field = (runtime.class_get_field_from_name)(klass, field_cstr.as_ptr().cast());
     if field.is_null() {
-        log::error!("il2cpp_class_get_field_from_name returned null for static field {field_name}");
         return false;
     }
     if !is_readable_range(field as usize, std::mem::size_of::<*mut c_void>()) {
-        log::error!(
-            "il2cpp_class_get_field_from_name returned an unreadable static field for {field_name}"
-        );
         return false;
     }
     (runtime.field_static_set_value)(field, (&value as *const T).cast_mut().cast());

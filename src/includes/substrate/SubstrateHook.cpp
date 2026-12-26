@@ -21,22 +21,16 @@
 
 #define SubstrateInternal
 #include "CydiaSubstrate.h"
+#include "SubstrateLog.hpp"
 
 #include <sys/mman.h>
 
-
-#define _trace() do { \
-    MSLog(MSLogLevelNotice, "_trace(%u)", __LINE__); \
-} while (false)
+#include <errno.h>
 
 #if defined(__i386__) || defined(__x86_64__)
 #include "hde64.h"
 #endif
 
-#include "SubstrateDebug.hpp"
-
-#include <errno.h>
-#include <stdio.h>
 #include <string.h>
 
 #ifdef __arm__
@@ -162,7 +156,6 @@ extern "C" size_t MSGetInstructionWidth(void *start) {
 static size_t SubstrateHookFunctionThumb(SubstrateProcessRef process, void *symbol, void *replace, void **result) {
     if (symbol == NULL)
         return 0;
-printf("SubstrateHookFunctionThumb\n");
     uint16_t *area(reinterpret_cast<uint16_t *>(symbol));
 
     unsigned align((reinterpret_cast<uintptr_t>(area) & 0x2) == 0 ? 0 : 1);
@@ -198,12 +191,6 @@ printf("SubstrateHookFunctionThumb\n");
 
     uint16_t backup[used / sizeof(uint16_t)];
     memcpy(backup, area, used);
-
-    if (MSDebug) {
-        char name[16];
-        sprintf(name, "%p", area);
-        MSLogHexEx(area, used + sizeof(uint16_t), 2, name);
-    }
 
     if (result != NULL) {
 
@@ -525,12 +512,6 @@ printf("SubstrateHookFunctionThumb\n");
 
     *result = reinterpret_cast<uint8_t *>(buffer + pad) + 1;
 
-    if (MSDebug) {
-        char name[16];
-        sprintf(name, "%p", *result);
-        MSLogHexEx(buffer, length, 2, name);
-    }
-
     }
 
     {
@@ -549,31 +530,18 @@ printf("SubstrateHookFunctionThumb\n");
             trail[offset] = T$nop;
     }
 
-    if (MSDebug) {
-        char name[16];
-        sprintf(name, "%p", area);
-        MSLogHexEx(area, used + sizeof(uint16_t), 2, name);
-    }
-	
 	return used;
 }
 
 static size_t SubstrateHookFunctionARM(SubstrateProcessRef process, void *symbol, void *replace, void **result) {
     if (symbol == NULL)
         return 0;
-printf("SubstrateHookFunctionARM\n");
     uint32_t *area(reinterpret_cast<uint32_t *>(symbol));
     uint32_t *arm(area);
 
     const size_t used(8);
 
     uint32_t backup[used / sizeof(uint32_t)] = {arm[0], arm[1]};
-
-    if (MSDebug) {
-        char name[16];
-        sprintf(name, "%p", area);
-        MSLogHexEx(area, used + sizeof(uint32_t), 4, name);
-    }
 
     if (result != NULL) {
 
@@ -670,12 +638,6 @@ printf("SubstrateHookFunctionARM\n");
 
     *result = buffer;
 
-    if (MSDebug) {
-        char name[16];
-        sprintf(name, "%p", *result);
-        MSLogHexEx(buffer, length, 4, name);
-    }
-
     }
 
     {
@@ -685,18 +647,10 @@ printf("SubstrateHookFunctionARM\n");
         arm[1] = reinterpret_cast<uint32_t>(replace);
     }
 
-    if (MSDebug) {
-        char name[16];
-        sprintf(name, "%p", area);
-        MSLogHexEx(area, used + sizeof(uint32_t), 4, name);
-    }
-	
 	return used;
 }
 
 static size_t SubstrateHookFunction(SubstrateProcessRef process, void *symbol, void *replace, void **result) {
-    if (MSDebug)
-        MSLog(MSLogLevelNotice, "SubstrateHookFunction(%p, %p, %p, %p)\n", process, symbol, replace, result);
     if ((reinterpret_cast<uintptr_t>(symbol) & 0x1) == 0)
         return SubstrateHookFunctionARM(process, symbol, replace, result);
     else
@@ -714,8 +668,6 @@ static size_t MSGetInstructionWidthIntel(void *start) {
 }
 
 static void SubstrateHookFunction(SubstrateProcessRef process, void *symbol, void *replace, void **result) {
-    if (MSDebug)
-        MSLog(MSLogLevelNotice, "MSHookFunction(%p, %p, %p)\n", symbol, replace, result);
     if (symbol == NULL)
         return;
 
@@ -725,12 +677,6 @@ static void SubstrateHookFunction(SubstrateProcessRef process, void *symbol, voi
     uint8_t *area(reinterpret_cast<uint8_t *>(symbol));
 
     size_t required(MSSizeOfJump(target, source));
-
-    if (MSDebug) {
-        char name[16];
-        sprintf(name, "%p", area);
-        MSLogHex(area, 32, name);
-    }
 
     size_t used(0);
     while (used < required) {
@@ -744,12 +690,6 @@ static void SubstrateHookFunction(SubstrateProcessRef process, void *symbol, voi
     }
 
     size_t blank(used - required);
-
-    if (MSDebug) {
-        char name[16];
-        sprintf(name, "%p", area);
-        MSLogHex(area, used + sizeof(uint16_t), name);
-    }
 
     uint8_t backup[used];
     memcpy(backup, area, used);
@@ -901,12 +841,6 @@ static void SubstrateHookFunction(SubstrateProcessRef process, void *symbol, voi
 
     *result = buffer;
 
-    if (MSDebug) {
-        char name[16];
-        sprintf(name, "%p", *result);
-        MSLogHex(buffer, length, name);
-    }
-
     }
 
     {
@@ -918,11 +852,6 @@ static void SubstrateHookFunction(SubstrateProcessRef process, void *symbol, voi
             MSWrite<uint8_t>(current, 0x90);
     }
 
-    if (MSDebug) {
-        char name[16];
-        sprintf(name, "%p", area);
-        MSLogHex(area, used + sizeof(uint16_t), name);
-    }
 }
 #endif
 

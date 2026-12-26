@@ -26,7 +26,6 @@
 #include <sys/mman.h>
 
 #include <errno.h>
-#include <stdio.h>
 #include <unistd.h>
 
 extern "C" void __clear_cache (void *beg, void *end);

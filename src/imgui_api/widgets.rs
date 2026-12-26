@@ -20,9 +20,7 @@ pub fn try_text(value: &str) -> Result<(), UiError> {
 }
 
 pub fn text(value: &str) {
-    if let Err(error) = try_text(value) {
-        log::warn!("Unable to draw ImGui text: {error}");
-    }
+    let _ = try_text(value);
 }
 
 pub fn try_button(label: &str) -> Result<bool, UiError> {
@@ -103,8 +101,7 @@ pub fn input_text(label: &str, buffer: &mut [u8], flags: i32) -> bool {
 }
 
 pub fn get_framerate() -> f32 {
-    if let Err(error) = require_frame() {
-        log::warn!("Unable to read ImGui framerate: {error}");
+    if require_frame().is_err() {
         return 0.0;
     }
     unsafe { ffi::ImGui_GetFramerate() }
@@ -113,10 +110,7 @@ pub fn get_framerate() -> f32 {
 fn legacy_widget(name: &str, result: Result<bool, UiError>) -> bool {
     match result {
         Ok(changed) => changed,
-        Err(error) => {
-            log::warn!("Unable to draw ImGui {name}: {error}");
-            false
-        }
+        Err(_) => false,
     }
 }
 

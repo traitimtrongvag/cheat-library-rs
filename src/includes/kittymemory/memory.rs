@@ -1,7 +1,6 @@
 use core::ffi::c_void;
 use std::{fs::File, io::{BufRead, BufReader}, ptr, slice};
 use libc::{mprotect, sysconf, _SC_PAGESIZE, PROT_READ, PROT_WRITE, PROT_EXEC};
-use log::{error, info};
 
 #[derive(Debug, Clone)]
 pub struct ProcMap {
@@ -85,19 +84,16 @@ pub fn set_address_protection(address: *mut c_void, length: usize, protection: i
     let page_start = page_start_of(address as usize);
     let page_len = page_len_of(address as usize, length);
     let ret = unsafe { mprotect(page_start as *mut c_void, page_len, protection) };
-    info!("mprotect({:p}, {}, {}) = {}", address, length, protection, ret);
     ret
 }
 
 pub fn mem_write(address: *mut c_void, buffer: *const c_void, len: usize) -> bool {
     if address.is_null() || buffer.is_null() || len == 0 || len > (i32::MAX as usize) {
-        error!("memWrite invalid args");
         return false;
     }
 
     let map = get_address_map(address);
     if !map.is_valid() {
-        error!("memWrite: address {:p} not in any map", address);
         return false;
     }
 
@@ -110,7 +106,6 @@ pub fn mem_write(address: *mut c_void, buffer: *const c_void, len: usize) -> boo
 
     let newprot = map.protection | PROT_WRITE;
     if set_address_protection(address, len, newprot) != 0 {
-        error!("memWrite: cannot add write perm to {:p}", address);
         return false;
     }
 
@@ -119,7 +114,6 @@ pub fn mem_write(address: *mut c_void, buffer: *const c_void, len: usize) -> boo
     }
 
     if set_address_protection(address, len, map.protection) != 0 {
-        error!("memWrite: cannot revert protection of {:p}", address);
         return false;
     }
 
@@ -128,7 +122,6 @@ pub fn mem_write(address: *mut c_void, buffer: *const c_void, len: usize) -> boo
 
 pub fn mem_read(buffer: *mut c_void, address: *const c_void, len: usize) -> bool {
     if buffer.is_null() || address.is_null() || len == 0 || len > (i32::MAX as usize) {
-        error!("memRead invalid args");
         return false;
     }
     unsafe {
@@ -236,9 +229,7 @@ pub fn get_address_map(address: *const c_void) -> ProcMap {
                 }
             }
         }
-    } _ => {
-        error!("getAddressMap: cannot open /proc/self/maps");
-    }}
+    } _ => {}}
     ProcMap::new()
 }
 

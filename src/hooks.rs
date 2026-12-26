@@ -40,8 +40,6 @@ static ORIG_EGL_SWAP_BUFFERS: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut()
 
 static SURFACE_WIDTH: AtomicI32 = AtomicI32::new(0);
 static SURFACE_HEIGHT: AtomicI32 = AtomicI32::new(0);
-static SURFACE_SIZE_WARNING_LOGGED: AtomicBool = AtomicBool::new(false);
-static EGL_SWAP_FIRST_CALL_LOGGED: AtomicBool = AtomicBool::new(false);
 static LIBRARY_HANDLES: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
 
 pub(crate) fn surface_height() -> i32 {
@@ -94,20 +92,11 @@ extern "C" fn hooked_egl_swap_buffers(display: *mut c_void, surface: *mut c_void
         return 0;
     }
     let orig: EglSwapBuffersFn = unsafe { std::mem::transmute(original) };
-    if !EGL_SWAP_FIRST_CALL_LOGGED.swap(true, Ordering::AcqRel) {
-        log::info!("[hook] eglSwapBuffers hook invoked (display={display:?}, surface={surface:?})");
-    }
     crate::includes::il2cpp_sdk::notify_first_render_frame();
     let w = SURFACE_WIDTH.load(Ordering::Acquire);
     let h = SURFACE_HEIGHT.load(Ordering::Acquire);
     if w > 0 && h > 0 {
-        SURFACE_SIZE_WARNING_LOGGED.store(false, Ordering::Release);
         render_from_egl_swap_buffers(display, surface, w, h);
-    } else if !SURFACE_SIZE_WARNING_LOGGED.swap(true, Ordering::AcqRel) {
-        log::warn!(
-            "[hook] eglSwapBuffers has no positive cached window dimensions \
-             (width={w}, height={h}); overlay rendering is deferred"
-        );
     }
     unsafe { orig(display, surface) }
 }
@@ -129,7 +118,6 @@ fn resolve(image: &str, symbol: &str) -> Result<*mut c_void, String> {
             let handle =
                 unsafe { libc::dlopen(image_c.as_ptr(), libc::RTLD_NOW | libc::RTLD_NOLOAD) };
             if handle.is_null() {
-                log::error!("[hook] loaded library not found for symbol {symbol}: {image}");
                 return Err(format!("library is not loaded: {image}"));
             }
             handles.insert(image.to_owned(), handle as usize);
@@ -138,10 +126,8 @@ fn resolve(image: &str, symbol: &str) -> Result<*mut c_void, String> {
     };
     let addr = unsafe { libc::dlsym(handle, symbol_c.as_ptr()) };
     if addr.is_null() {
-        log::error!("[hook] dlsym failed for {symbol} in {image}");
         Err(format!("unresolved: {symbol}"))
     } else {
-        log::info!("[hook] resolved {symbol} in {image}: {addr:?}");
         Ok(addr)
     }
 }
@@ -164,7 +150,6 @@ fn install(
 }
 
 fn install_all() -> Result<(), String> {
-    log::info!("[dobby] install_all: begin");
     let mut installed = Vec::with_capacity(3);
     let hooks = [
         (
@@ -196,7 +181,6 @@ fn install_all() -> Result<(), String> {
             }
         }
     }
-    log::info!("[dobby] install_all: all rendering hooks installed");
     Ok(())
 }
 
@@ -257,22 +241,12 @@ fn initialize_for_epoch(epoch: u64) -> bool {
         return false;
     }
     match *state {
-        ManagerState::Active => {
-            log::info!("[coord] initialize: already active");
-            true
-        }
-        ManagerState::ShuttingDown => {
-            log::warn!("[coord] initialize: shutting down");
-            false
-        }
-        ManagerState::Failed(error) => {
-            log::error!("[coord] Native integration manager remains unavailable: {error}");
-            false
-        }
+        ManagerState::Active => true,
+        ManagerState::ShuttingDown => false,
+        ManagerState::Failed(_) => false,
         ManagerState::Uninitialized => match crate::integration::library_initialize() {
             Ok(()) => {
                 *state = ManagerState::Active;
-                log::info!("[coord] Application-owned native integrations registered");
                 true
             }
             Err(error) => {
@@ -295,7 +269,6 @@ fn initialize_il2cpp_async() {
     match thread::Builder::new()
         .name("il2cpp-discovery".into())
         .spawn(|| {
-            let mut last_error: Option<String> = None;
             loop {
                 match crate::includes::il2cpp_sdk::wait_for_il2cpp(
                     crate::includes::il2cpp_sdk::DEFAULT_IL2CPP_LIBRARY,
@@ -303,29 +276,17 @@ fn initialize_il2cpp_async() {
                     IL2CPP_DISCOVERY_POLL_INTERVAL,
                 ) {
                     Ok(()) => {
-                        log::info!(
-                            "[init] IL2CPP runtime attached; starting Unity input discovery"
-                        );
                         crate::unity_input::initialize();
-                        log::info!("[init] Unity input discovery finished");
                         break;
                     }
-                    Err(error) => {
-                        let message = error.to_string();
-                        if last_error.as_deref() != Some(message.as_str()) {
-                            log::warn!(
-                                "[init] IL2CPP features are unavailable; discovery will retry: \
-                                 {message}"
-                            );
-                            last_error = Some(message);
-                        }
+                    Err(_) => {
                         thread::sleep(IL2CPP_DISCOVERY_RETRY_DELAY);
                     }
                 }
             }
             IL2CPP_DISCOVERY_PENDING.store(false, Ordering::Release);
         }) {
-        Ok(_) => log::info!("[init] IL2CPP discovery scheduled independently"),
+        Ok(_) => {}
         Err(error) => {
             IL2CPP_DISCOVERY_PENDING.store(false, Ordering::Release);
             log::error!("[init] failed to start IL2CPP discovery thread: {error}");
@@ -334,7 +295,6 @@ fn initialize_il2cpp_async() {
 }
 
 pub(crate) fn initialize_render(density: f32) -> bool {
-    log::info!("[coord] initialize_render density={density}");
     if !initialize() {
         return false;
     }
@@ -370,7 +330,6 @@ pub(crate) fn queue_touch_event(event: TouchEvent<'_>) -> Result<bool, String> {
 }
 
 pub(crate) fn shutdown_render() -> bool {
-    log::info!("[coord] shutdown_render");
     if is_active() {
         crate::integration::shutdown_render()
     } else {
@@ -379,7 +338,6 @@ pub(crate) fn shutdown_render() -> bool {
 }
 
 pub(crate) fn shutdown() -> bool {
-    log::info!("[coord] shutdown: begin");
     // Installed process-wide hooks remain active; shutdown only tears down integrations.
     INITIALIZATION_EPOCH.fetch_add(1, Ordering::AcqRel);
     {
@@ -394,7 +352,6 @@ pub(crate) fn shutdown() -> bool {
     match crate::integration::library_shutdown() {
         Ok(()) => {
             *lock_state() = ManagerState::Uninitialized;
-            log::info!("[coord] shutdown: complete");
             true
         }
         Err(error) => {

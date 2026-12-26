@@ -4,7 +4,6 @@ use std::io::{Read, Write, BufWriter};
 use std::path::PathBuf;
 use jni::JNIEnv;
 use jni::objects::JObject;
-use log::debug;
 
 pub struct FileWrapper {
     path: PathBuf,
@@ -74,7 +73,6 @@ impl FileWrapper {
     pub fn write_text(&self, content: &str) -> Result<(), std::io::Error> {
         let mut file = File::create(&self.path)?;
         file.write_all(content.as_bytes())?;
-        debug!("FILE WROTE");
         Ok(())
     }
 
@@ -96,8 +94,6 @@ impl FileWrapper {
         let bytes = content.as_bytes();
         writer.write_all(bytes)?;
         writer.flush()?;
-        
-        debug!("Bytes Written->{}", bytes.len());
         Ok(bytes.len())
     }
 

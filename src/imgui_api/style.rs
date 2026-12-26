@@ -9,7 +9,6 @@ pub fn push_style_color(index: i32, r: f32, g: f32, b: f32, a: f32) {
         return;
     }
     if [r, g, b, a].iter().any(|component| !component.is_finite()) {
-        log::warn!("Unable to push ImGui style color: components must be finite");
         return;
     }
     unsafe { ffi::ImGui_PushStyleColor(index, r, g, b, a) }
@@ -56,8 +55,7 @@ pub fn pop_item_width() {
 }
 
 fn legacy_frame_active() -> bool {
-    if let Err(error) = require_legacy_frame() {
-        log::warn!("Unable to access ImGui style stack: {error}");
+    if require_legacy_frame().is_err() {
         false
     } else {
         true

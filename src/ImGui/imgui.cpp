@@ -12755,8 +12755,6 @@ void ImGui::DebugLogV(const char* fmt, va_list args)
     g.DebugLogBuf.appendf("[%05d] ", g.FrameCount);
     g.DebugLogBuf.appendfv(fmt, args);
     g.DebugLogIndex.append(g.DebugLogBuf.c_str(), old_size, g.DebugLogBuf.size());
-    if (g.DebugLogFlags & ImGuiDebugLogFlags_OutputToTTY)
-        IMGUI_DEBUG_PRINTF("%s", g.DebugLogBuf.begin() + old_size);
 #ifdef IMGUI_ENABLE_TEST_ENGINE
     if (g.DebugLogFlags & ImGuiDebugLogFlags_OutputToTestEngine)
         IMGUI_TEST_ENGINE_LOG("%s", g.DebugLogBuf.begin() + old_size);

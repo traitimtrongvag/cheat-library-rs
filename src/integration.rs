@@ -355,9 +355,7 @@ pub(crate) fn library_initialize() -> Result<(), &'static str> {
         .as_ref()
         .map_err(|error| *error)?;
 
-    if !LIBRARY_INITIALIZED.swap(true, Ordering::AcqRel) {
-        log::info!("Native integration library initialized");
-    }
+    let _ = LIBRARY_INITIALIZED.swap(true, Ordering::AcqRel);
     Ok(())
 }
 
@@ -408,11 +406,10 @@ pub(crate) fn render(width: i32, height: i32) -> bool {
         return false;
     }
 
-    if let Err(error) =
-        with_runtime(|runtime| runtime.render(width, height)).and_then(|result| result)
+    if let Err(error) = with_runtime(|runtime| runtime.render(width, height)).and_then(|result| result)
     {
         if error != IntegrationError::RenderNotInitialized {
-            log::warn!("Native integration render skipped: {error}");
+            log::error!("Native integration render failed: {error}");
         }
         return false;
     }
@@ -492,7 +489,6 @@ pub(crate) fn library_shutdown() -> Result<(), String> {
     }
     LIBRARY_INITIALIZED.store(false, Ordering::Release);
     clear_pending_touch_events();
-    log::info!("Native integration library shut down");
     Ok(())
 }
 
@@ -640,13 +636,6 @@ impl IntegrationRuntime {
         if !current.is_render_ready() {
             return Err(IntegrationError::PlatformUnavailable);
         }
-        if let Some(previous) = self.platform {
-            if previous.same_context(current) && previous.surfaces_changed(current) {
-                log::info!(
-                    "EGL draw/read surface changed; retaining context-owned renderer resources"
-                );
-            }
-        }
         self.platform = Some(current);
         Ok(())
     }
@@ -753,14 +742,7 @@ impl IntegrationRuntime {
             if !initialize_if_needed {
                 return Err(IntegrationError::RenderNotInitialized);
             }
-            log::info!(
-                "Initializing ImGui on EGL render thread ({}x{}, density={})",
-                width,
-                height,
-                self.density
-            );
             self.render_initialize(current, self.density)?;
-            log::info!("ImGui initialized for automatic EGL-hook rendering");
         }
         self.flush_touch_events();
         for entry in &mut self.integrations {
@@ -774,12 +756,9 @@ impl IntegrationRuntime {
     fn flush_touch_events(&mut self) {
         let events: VecDeque<_> = lock_touch_dispatcher().pending.drain(..).collect();
         for event in events {
-            let result = self.process_touch_event(event.as_event());
-            if let Err(error) = result {
+            if let Err(error) = self.process_touch_event(event.as_event()) {
+                log::error!("Touch event processing failed; recovering input state: {error}");
                 let retry_cancellation = !matches!(event, PendingTouchEvent::Cancel);
-                log::warn!(
-                    "Touch event processing failed; discarding pending touch events: {error}"
-                );
                 let mut dispatcher = lock_touch_dispatcher();
                 dispatcher.pending.clear();
                 if retry_cancellation {

@@ -93,12 +93,10 @@ impl crate::integration::NativeIntegration for OverlayIntegration {
     fn render(&mut self, width: i32, height: i32) {
         let Some(overlay) = self.overlay.as_mut() else {
             crate::integration::set_touch_capture_rect(None);
-            log::warn!("Cannot render ImGui overlay before initialization");
             return;
         };
         if !overlay.context.is_current() {
             crate::integration::set_touch_capture_rect(None);
-            log::warn!("Cannot render ImGui overlay from a stale context");
             return;
         }
         match overlay.context.frame(width, height, |ui| {

@@ -22,7 +22,6 @@ pub fn same_line_at(offset_from_start_x: f32, spacing: f32) {
         return;
     }
     if !offset_from_start_x.is_finite() || !spacing.is_finite() {
-        log::warn!("Unable to set ImGui same-line position: values must be finite");
         return;
     }
     unsafe { ffi::ImGui_SameLineAt(offset_from_start_x, spacing) }
@@ -36,9 +35,7 @@ pub fn spacing() {
 }
 
 pub fn columns(count: i32, id: Option<&str>, border: bool) {
-    if let Err(error) = try_columns(count, id, border) {
-        log::warn!("Unable to set ImGui columns: {error}");
-    }
+    let _ = try_columns(count, id, border);
 }
 
 pub fn try_columns(count: i32, id: Option<&str>, border: bool) -> Result<(), UiError> {
@@ -65,9 +62,7 @@ pub fn next_column() {
 }
 
 pub fn set_column_offset(column_index: i32, offset: f32) {
-    if let Err(error) = try_set_column_offset(column_index, offset) {
-        log::warn!("Unable to set ImGui column offset: {error}");
-    }
+    let _ = try_set_column_offset(column_index, offset);
 }
 
 pub fn try_set_column_offset(column_index: i32, offset: f32) -> Result<(), UiError> {
@@ -84,8 +79,7 @@ fn require_frame() -> Result<(), UiError> {
 }
 
 fn legacy_frame_active() -> bool {
-    if let Err(error) = require_frame() {
-        log::warn!("Unable to perform ImGui layout operation: {error}");
+    if require_frame().is_err() {
         false
     } else {
         true

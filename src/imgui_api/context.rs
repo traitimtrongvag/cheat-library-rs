@@ -177,7 +177,6 @@ fn initialize_context(
         return Err(ImGuiInitError::RendererInitializationFailed);
     }
 
-    log::info!("ImGui context and renderer initialized");
     Ok(())
 }
 
@@ -200,7 +199,6 @@ pub(crate) fn is_generation_active(generation: u64) -> bool {
 #[deprecated(note = "use Context::shutdown or drop the owning Context")]
 pub fn shutdown_imgui() {
     if CONTEXT_OWNED.load(Ordering::Relaxed) {
-        log::warn!("Use Context::shutdown or drop the Context to shut down ImGui");
         return;
     }
     shutdown_native();

@@ -8,10 +8,7 @@ use super::{
 pub fn begin_table(str_id: &str, columns: i32, flags: i32) -> bool {
     match try_begin_table(str_id, columns, flags) {
         Ok(open) => open,
-        Err(error) => {
-            log::warn!("Unable to begin ImGui table: {error}");
-            false
-        }
+        Err(_) => false,
     }
 }
 
@@ -27,8 +24,7 @@ pub fn try_begin_table(str_id: &str, columns: i32, flags: i32) -> Result<bool, U
 
 #[deprecated(note = "use Ui::table to guarantee a matching EndTable call")]
 pub fn end_table() {
-    if let Err(error) = require_legacy_frame() {
-        log::warn!("Unable to end ImGui table: {error}");
+    if require_legacy_frame().is_err() {
         return;
     }
     unsafe { ffi::ImGui_EndTable() }
@@ -36,8 +32,7 @@ pub fn end_table() {
 
 #[deprecated(note = "use Ui::table and Ui::table_next_column")]
 pub fn table_next_column() {
-    if let Err(error) = require_legacy_frame() {
-        log::warn!("Unable to advance ImGui table: {error}");
+    if require_legacy_frame().is_err() {
         return;
     }
     unsafe { ffi::ImGui_TableNextColumn() }

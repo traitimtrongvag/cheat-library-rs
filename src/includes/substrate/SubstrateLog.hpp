@@ -22,19 +22,16 @@
 #ifndef SUBSTRATE_LOG_HPP
 #define SUBSTRATE_LOG_HPP
 
-#if 0
-#include <android/log.h>
+#include <stdio.h>
 
-#define MSLog(level, format, ...) ((void)__android_log_print(level, "NNNN", format, __VA_ARGS__))
+#define MSLogLevelNotice 1
+#define MSLogLevelWarning 2
+#define MSLogLevelError 3
 
-#define MSLogLevelNotice ANDROID_LOG_INFO
-#define MSLogLevelWarning ANDROID_LOG_WARN
-#define MSLogLevelError ANDROID_LOG_ERROR
-
-#else
-
-#define MSLog(level, format, ...) printf(format, __VA_ARGS__)
-
-#endif
+#define MSLog(level, format, ...) \
+    do { \
+        if ((level) == MSLogLevelError) \
+            fprintf(stderr, format, ##__VA_ARGS__); \
+    } while (false)
 
 #endif//SUBSTRATE_LOG_HPP

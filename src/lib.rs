@@ -15,7 +15,6 @@ mod remap;
 mod unity_input;
 
 use android_logger::Config;
-use log::LevelFilter;
 use std::ffi::c_void;
 
 #[no_mangle]
@@ -25,15 +24,15 @@ pub extern "system" fn JNI_OnLoad(
 ) -> jni::sys::jint {
     android_logger::init_once(
         Config::default()
-            .with_max_level(LevelFilter::Debug)
+            .with_max_level(log::LevelFilter::Error)
             .with_tag("CheatLib"),
     );
 
     if let Err(error) = unsafe { helper::initialize(_vm) } {
-        log::warn!("Media-volume controls are unavailable: {error}");
+        log::error!("Media-volume controls are unavailable: {error}");
     }
     if let Err(error) = unsafe { config::initialize(_vm) } {
-        log::warn!("Menu config persistence is unavailable: {error}");
+        log::error!("Menu config persistence is unavailable: {error}");
     }
     if let Ok(vm) = unsafe { jni::JavaVM::from_raw(_vm) } {
         crate::includes::init_jvm(&vm);
@@ -41,7 +40,6 @@ pub extern "system" fn JNI_OnLoad(
     if !hooks::initialize_async() {
         return jni::sys::JNI_ERR;
     }
-    log::info!("Native library loaded; generic hook startup scheduled");
     jni::sys::JNI_VERSION_1_6
 }
 
