@@ -3,6 +3,9 @@
 //! without calling ImGui from the intercepted game-thread methods.
 #![allow(non_camel_case_types, non_snake_case)]
 
+pub use crate::offsets;
+pub use crate::offsets::*;
+
 use crate::imgui_api::platform::android::TouchEvent;
 use crate::includes::dobby::{DobbyDestroy, RT_SUCCESS};
 use std::collections::HashMap;
