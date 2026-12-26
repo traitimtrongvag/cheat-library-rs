@@ -116,7 +116,9 @@ extern "C" fn hooked_egl_swap_buffers(display: *mut c_void, surface: *mut c_void
 
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 fn resolve(image: &str, symbol: &str) -> Result<*mut c_void, String> {
-    if image.contains("libil2cpp.so") {
+    if crate::includes::tools::obfuscation::with_obfstr!("libil2cpp.so", |library_name| {
+        image.contains(library_name)
+    }) {
         return Err("IL2CPP hooks must use configured RVAs, not symbol lookup".to_owned());
     }
     let image_c = CString::new(image).map_err(|_| "invalid image".to_owned())?;
@@ -286,21 +288,23 @@ fn initialize_il2cpp_async() {
     match thread::Builder::new()
         .name("il2cpp-discovery".into())
         .spawn(|| {
-            loop {
-                match crate::includes::il2cpp_sdk::wait_for_il2cpp(
-                    crate::includes::il2cpp_sdk::DEFAULT_IL2CPP_LIBRARY,
-                    IL2CPP_DISCOVERY_ATTEMPTS,
-                    IL2CPP_DISCOVERY_POLL_INTERVAL,
-                ) {
-                    Ok(()) => {
-                        crate::unity_input::initialize();
-                        break;
-                    }
-                    Err(_) => {
-                        thread::sleep(IL2CPP_DISCOVERY_RETRY_DELAY);
+            crate::includes::tools::obfuscation::with_obfstr!("libil2cpp.so", |library_name| {
+                loop {
+                    match crate::includes::il2cpp_sdk::wait_for_il2cpp(
+                        library_name,
+                        IL2CPP_DISCOVERY_ATTEMPTS,
+                        IL2CPP_DISCOVERY_POLL_INTERVAL,
+                    ) {
+                        Ok(()) => {
+                            crate::unity_input::initialize();
+                            break;
+                        }
+                        Err(_) => {
+                            thread::sleep(IL2CPP_DISCOVERY_RETRY_DELAY);
+                        }
                     }
                 }
-            }
+            });
             IL2CPP_DISCOVERY_PENDING.store(false, Ordering::Release);
         }) {
         Ok(_) => {}
