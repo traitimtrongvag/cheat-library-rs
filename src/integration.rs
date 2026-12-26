@@ -842,10 +842,22 @@ impl Drop for IntegrationRuntime {
 mod tests {
     use super::*;
 
+    struct RegistrationIntegration;
+
+    impl NativeIntegration for RegistrationIntegration {
+        fn initialize_render(&mut self, _: &EglSnapshot, _: f32) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn render(&mut self, _: i32, _: i32) {}
+
+        fn shutdown_render(&mut self, _: bool) {}
+    }
+
     #[test]
     fn registration_rejects_duplicate_ids() {
         fn factory() -> Box<dyn NativeIntegration> {
-            Box::new(crate::menu::overlay::OverlayIntegration::default())
+            Box::new(RegistrationIntegration)
         }
 
         let mut registrations = Vec::new();

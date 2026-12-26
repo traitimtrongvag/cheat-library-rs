@@ -2,6 +2,7 @@
 
 pub mod offsets;
 
+#[cfg(all(target_arch = "aarch64", not(feature = "host-tests")))]
 mod and64inlinehook;
 mod c_api;
 mod config;
@@ -14,9 +15,12 @@ mod menu;
 mod remap;
 mod unity_input;
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 use android_logger::Config;
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 use std::ffi::c_void;
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[no_mangle]
 pub extern "system" fn JNI_OnLoad(
     _vm: *mut jni::sys::JavaVM,
@@ -43,6 +47,7 @@ pub extern "system" fn JNI_OnLoad(
     jni::sys::JNI_VERSION_1_6
 }
 
+#[cfg(all(target_arch = "aarch64", not(feature = "host-tests")))]
 pub use and64inlinehook::*;
 pub use config::MenuConfig;
 pub use imgui_api::*;

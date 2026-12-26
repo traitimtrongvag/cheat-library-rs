@@ -6,6 +6,30 @@ use std::process::Command;
 
 fn main() {
     let target = env::var("TARGET").expect("Cargo did not provide TARGET");
+    let target_os =
+        env::var("CARGO_CFG_TARGET_OS").expect("Cargo did not provide CARGO_CFG_TARGET_OS");
+
+    if target_os != "android" {
+        if env::var_os("CARGO_FEATURE_HOST_TESTS").is_none() {
+            panic!("Unsupported Android ABI for Dobby: {target}");
+        }
+
+        let out_path = PathBuf::from(env::var("OUT_DIR").expect("Cargo did not provide OUT_DIR"));
+        bindgen::Builder::default()
+            .header("src/ImGui/imgui_wrapper.h")
+            .clang_arg("-Isrc/ImGui")
+            .clang_arg("-Isrc/ImGui/backends")
+            .clang_arg("-x")
+            .clang_arg("c++")
+            .clang_arg("-std=c++17")
+            .allowlist_function("^(ImGui_.*|DrawImGuiStyle_Wrapper)$")
+            .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
+            .generate()
+            .expect("Unable to generate ImGui bindings")
+            .write_to_file(out_path.join("imgui_bindings.rs"))
+            .expect("Couldn't write bindings!");
+        return;
+    }
 
     let target_abi = match target.as_str() {
         "aarch64-linux-android" => "arm64-v8a",
@@ -70,7 +94,7 @@ fn main() {
         .include("src/ImGui/backends");
 
     build.target(&target);
-    if target.ends_with("-android") {
+    if target_os == "android" {
         build.define("IMGUI_IMPL_OPENGL_ES3", None);
     }
 
@@ -177,7 +201,7 @@ fn main() {
         .allowlist_function("^(ImGui_.*|DrawImGuiStyle_Wrapper)$")
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()));
 
-    if target.ends_with("-android") {
+    if target_os == "android" {
         let compiler = build.get_compiler();
         let output = Command::new(compiler.path())
             .arg("-print-resource-dir")
