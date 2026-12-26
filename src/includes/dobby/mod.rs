@@ -1,6 +1,8 @@
 #![allow(non_camel_case_types, non_snake_case)]
 
-use std::os::raw::{c_char, c_int, c_void};
+use std::os::raw::c_void;
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
+use std::os::raw::{c_char, c_int};
 
 pub type addr_t = usize;
 pub type addr32_t = u32;
@@ -28,6 +30,7 @@ pub const RT_FAILED: i32 = -1;
 pub const RT_SUCCESS: i32 = 0;
 pub type RetStatus = i32;
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[link(name = "dobby", kind = "static")]
 unsafe extern "C" {
     pub fn DobbyHook(

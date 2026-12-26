@@ -7,12 +7,18 @@ pub use crate::offsets;
 pub use crate::offsets::*;
 
 use crate::imgui_api::platform::android::TouchEvent;
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 use crate::includes::dobby::{DobbyDestroy, RT_SUCCESS};
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 use std::collections::HashMap;
-use std::ffi::{c_void, CString};
+use std::ffi::c_void;
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
+use std::ffi::CString;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, MutexGuard};
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
+use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
 
@@ -22,6 +28,11 @@ enum ManagerState {
     Active,
     ShuttingDown,
     Failed(&'static str),
+}
+
+#[cfg(all(feature = "host-tests", not(target_os = "android")))]
+fn install_all() -> Result<(), String> {
+    Err("Dobby-based hooks are unavailable in host-test builds".to_owned())
 }
 
 static STATE: Mutex<ManagerState> = Mutex::new(ManagerState::Uninitialized);
@@ -40,6 +51,7 @@ static ORIG_EGL_SWAP_BUFFERS: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut()
 
 static SURFACE_WIDTH: AtomicI32 = AtomicI32::new(0);
 static SURFACE_HEIGHT: AtomicI32 = AtomicI32::new(0);
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 static LIBRARY_HANDLES: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
 
 pub(crate) fn surface_height() -> i32 {
@@ -56,6 +68,7 @@ enum HookInstallationState {
     Failed(String),
 }
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 struct InstalledHook {
     target: *mut c_void,
     original: &'static AtomicPtr<c_void>,
@@ -101,6 +114,7 @@ extern "C" fn hooked_egl_swap_buffers(display: *mut c_void, surface: *mut c_void
     unsafe { orig(display, surface) }
 }
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 fn resolve(image: &str, symbol: &str) -> Result<*mut c_void, String> {
     if image.contains("libil2cpp.so") {
         return Err("IL2CPP hooks must use configured RVAs, not symbol lookup".to_owned());
@@ -132,6 +146,7 @@ fn resolve(image: &str, symbol: &str) -> Result<*mut c_void, String> {
     }
 }
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 fn install(
     image: &str,
     symbol: &str,
@@ -149,6 +164,7 @@ fn install(
     })
 }
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 fn install_all() -> Result<(), String> {
     let mut installed = Vec::with_capacity(3);
     let hooks = [
@@ -184,6 +200,7 @@ fn install_all() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 fn rollback_hooks(installed: Vec<InstalledHook>) {
     for hook in installed.into_iter().rev() {
         let rc = unsafe { DobbyDestroy(hook.target) };

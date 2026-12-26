@@ -4,6 +4,7 @@ use std::fmt;
 use std::ptr::NonNull;
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 use crate::includes::dobby::{DobbyDestroy, DobbyHook, RT_SUCCESS};
 use crate::includes::kittymemory::{get_library_base_map_by_name, MemoryError, MemoryPatch};
 
@@ -29,6 +30,7 @@ pub enum MacroError {
     },
     ProtectionRestoreFailed(usize),
     HookFailed(i32),
+    DobbyUnavailable,
     HookMissingOriginal,
     RollbackFailed(i32),
     InteriorNul,
@@ -68,6 +70,9 @@ impl fmt::Display for MacroError {
                 write!(f, "patch {operation} failed at {address:#x}")
             }
             Self::HookFailed(code) => write!(f, "Dobby hook failed with status {code}"),
+            Self::DobbyUnavailable => {
+                write!(f, "Dobby hooks are unavailable in host-test builds")
+            }
             Self::HookMissingOriginal => {
                 write!(f, "hook succeeded without returning an original function")
             }
@@ -181,6 +186,17 @@ fn checked_hook_target(
     Ok((target as *mut c_void, replacement))
 }
 
+fn ensure_dobby_available() -> Result<()> {
+    #[cfg(all(feature = "host-tests", not(target_os = "android")))]
+    {
+        Err(MacroError::DobbyUnavailable)
+    }
+    #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
+    {
+        Ok(())
+    }
+}
+
 /// Installs a Dobby inline hook and returns its original function pointer.
 ///
 /// # Safety
@@ -191,20 +207,28 @@ pub unsafe fn hook_address_with_original(
     target: usize,
     replacement: *mut c_void,
 ) -> Result<NonNull<c_void>> {
-    let (target, replacement) = checked_hook_target(target, replacement)?;
-    let mut original = std::ptr::null_mut();
-    let status = unsafe { DobbyHook(target, replacement, &mut original) };
-    if status != RT_SUCCESS {
-        return Err(MacroError::HookFailed(status));
+    #[cfg(all(feature = "host-tests", not(target_os = "android")))]
+    {
+        let _ = (target, replacement);
+        Err(MacroError::DobbyUnavailable)
     }
-    match NonNull::new(original) {
-        Some(original) => Ok(original),
-        None => {
-            let status = unsafe { DobbyDestroy(target) };
-            if status != RT_SUCCESS {
-                Err(MacroError::RollbackFailed(status))
-            } else {
-                Err(MacroError::HookMissingOriginal)
+    #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
+    {
+        let (target, replacement) = checked_hook_target(target, replacement)?;
+        let mut original = std::ptr::null_mut();
+        let status = unsafe { DobbyHook(target, replacement, &mut original) };
+        if status != RT_SUCCESS {
+            return Err(MacroError::HookFailed(status));
+        }
+        match NonNull::new(original) {
+            Some(original) => Ok(original),
+            None => {
+                let status = unsafe { DobbyDestroy(target) };
+                if status != RT_SUCCESS {
+                    Err(MacroError::RollbackFailed(status))
+                } else {
+                    Err(MacroError::HookMissingOriginal)
+                }
             }
         }
     }
@@ -216,12 +240,20 @@ pub unsafe fn hook_address_with_original(
 /// `target` must be a valid executable function address and `replacement` must
 /// have a compatible ABI and signature.
 pub unsafe fn hook_address_without_original(target: usize, replacement: *mut c_void) -> Result<()> {
-    let (target, replacement) = checked_hook_target(target, replacement)?;
-    let status = unsafe { DobbyHook(target, replacement, std::ptr::null_mut()) };
-    if status == RT_SUCCESS {
-        Ok(())
-    } else {
-        Err(MacroError::HookFailed(status))
+    #[cfg(all(feature = "host-tests", not(target_os = "android")))]
+    {
+        let _ = (target, replacement);
+        Err(MacroError::DobbyUnavailable)
+    }
+    #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
+    {
+        let (target, replacement) = checked_hook_target(target, replacement)?;
+        let status = unsafe { DobbyHook(target, replacement, std::ptr::null_mut()) };
+        if status == RT_SUCCESS {
+            Ok(())
+        } else {
+            Err(MacroError::HookFailed(status))
+        }
     }
 }
 
@@ -235,6 +267,7 @@ pub unsafe fn hook_library_with_original(
     offset: usize,
     replacement: *mut c_void,
 ) -> Result<NonNull<c_void>> {
+    ensure_dobby_available()?;
     let target = unsafe { library_address(library, offset)? };
     unsafe { hook_address_with_original(target, replacement) }
 }
@@ -249,6 +282,7 @@ pub unsafe fn hook_library_without_original(
     offset: usize,
     replacement: *mut c_void,
 ) -> Result<()> {
+    ensure_dobby_available()?;
     let target = unsafe { library_address(library, offset)? };
     unsafe { hook_address_without_original(target, replacement) }
 }
@@ -262,6 +296,7 @@ pub unsafe fn hook_symbol_with_original(
     symbol: &str,
     replacement: *mut c_void,
 ) -> Result<NonNull<c_void>> {
+    ensure_dobby_available()?;
     let target = symbol_address(library, symbol)?;
     unsafe { hook_address_with_original(target, replacement) }
 }
@@ -275,6 +310,7 @@ pub unsafe fn hook_symbol_without_original(
     symbol: &str,
     replacement: *mut c_void,
 ) -> Result<()> {
+    ensure_dobby_available()?;
     let target = symbol_address(library, symbol)?;
     unsafe { hook_address_without_original(target, replacement) }
 }
@@ -289,42 +325,50 @@ pub unsafe fn direct_hook_library(
     offset: usize,
     replacement: *mut c_void,
 ) -> Result<NonNull<c_void>> {
-    let target = unsafe { library_address(library, offset)? };
-    let (_, replacement) = checked_hook_target(target, replacement)?;
-    let original_protection =
-        crate::includes::kittymemory::get_address_map(target as *const c_void).protection;
-
-    let mut original = std::ptr::null_mut();
-    let hooked =
-        crate::includes::tools::tools::hook(target as *mut c_void, replacement, &mut original);
-    let current_protection =
-        crate::includes::kittymemory::get_address_map(target as *const c_void).protection;
-    if current_protection != original_protection
-        && !crate::includes::tools::tools::set_page_protection(
-            target as *mut c_void,
-            original_protection,
-        )
+    #[cfg(all(feature = "host-tests", not(target_os = "android")))]
     {
-        if hooked {
-            let status = unsafe { DobbyDestroy(target as *mut c_void) };
-            if status != RT_SUCCESS {
-                return Err(MacroError::RollbackFailed(status));
-            }
-        }
-        return Err(MacroError::ProtectionRestoreFailed(target));
+        let _ = (library, offset, replacement);
+        Err(MacroError::DobbyUnavailable)
     }
-    if !hooked {
-        return Err(MacroError::HookFailed(-1));
-    }
-    if let Some(original) = NonNull::new(original) {
-        return Ok(original);
-    }
+    #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
+    {
+        let target = unsafe { library_address(library, offset)? };
+        let (_, replacement) = checked_hook_target(target, replacement)?;
+        let original_protection =
+            crate::includes::kittymemory::get_address_map(target as *const c_void).protection;
 
-    let status = unsafe { DobbyDestroy(target as *mut c_void) };
-    if status != RT_SUCCESS {
-        Err(MacroError::RollbackFailed(status))
-    } else {
-        Err(MacroError::HookMissingOriginal)
+        let mut original = std::ptr::null_mut();
+        let hooked =
+            crate::includes::tools::tools::hook(target as *mut c_void, replacement, &mut original);
+        let current_protection =
+            crate::includes::kittymemory::get_address_map(target as *const c_void).protection;
+        if current_protection != original_protection
+            && !crate::includes::tools::tools::set_page_protection(
+                target as *mut c_void,
+                original_protection,
+            )
+        {
+            if hooked {
+                let status = unsafe { DobbyDestroy(target as *mut c_void) };
+                if status != RT_SUCCESS {
+                    return Err(MacroError::RollbackFailed(status));
+                }
+            }
+            return Err(MacroError::ProtectionRestoreFailed(target));
+        }
+        if !hooked {
+            return Err(MacroError::HookFailed(-1));
+        }
+        if let Some(original) = NonNull::new(original) {
+            return Ok(original);
+        }
+
+        let status = unsafe { DobbyDestroy(target as *mut c_void) };
+        if status != RT_SUCCESS {
+            Err(MacroError::RollbackFailed(status))
+        } else {
+            Err(MacroError::HookMissingOriginal)
+        }
     }
 }
 
@@ -358,6 +402,7 @@ pub unsafe fn hook_il2cpp_with_original(
     argument_count: i32,
     replacement: *mut c_void,
 ) -> Result<NonNull<c_void>> {
+    ensure_dobby_available()?;
     let target = il2cpp_method_address(image, namespace, class_name, method, argument_count)?;
     unsafe { hook_address_with_original(target, replacement) }
 }
@@ -374,6 +419,7 @@ pub unsafe fn hook_il2cpp_without_original(
     argument_count: i32,
     replacement: *mut c_void,
 ) -> Result<()> {
+    ensure_dobby_available()?;
     let target = il2cpp_method_address(image, namespace, class_name, method, argument_count)?;
     unsafe { hook_address_without_original(target, replacement) }
 }
@@ -390,6 +436,7 @@ pub unsafe fn hook_il2cpp_logged(
     argument_count: i32,
     replacement: *mut c_void,
 ) -> Result<NonNull<c_void>> {
+    ensure_dobby_available()?;
     unsafe {
         hook_il2cpp_with_original(
             image,
@@ -804,4 +851,16 @@ macro_rules! restore_il2cpp_patch {
     ($image:expr, $namespace:expr, $class:expr, $method:expr, $args:expr) => {
         $crate::restore_patch_il2cpp($image, $namespace, $class, $method, $args)
     };
+}
+
+#[cfg(all(test, feature = "host-tests", not(target_os = "android")))]
+mod host_tests {
+    use super::{hook_address_with_original, MacroError};
+    use std::ptr;
+
+    #[test]
+    fn reports_dobby_unavailable_without_calling_native_code() {
+        let error = unsafe { hook_address_with_original(0, ptr::null_mut()) }.unwrap_err();
+        assert!(matches!(error, MacroError::DobbyUnavailable));
+    }
 }

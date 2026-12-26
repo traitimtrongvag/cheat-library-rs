@@ -1,7 +1,39 @@
+use jni::objects::{JObject, JValue};
+use jni::JNIEnv;
+use std::fmt;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use jni::JNIEnv;
-use jni::objects::{JObject, JValue};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum HookError {
+    UnsupportedInHostTests,
+    DobbyFailed(i32),
+    ProtectionChangeFailed(usize),
+    ProtectionRestoreFailed { address: usize, hook_status: i32 },
+}
+
+impl fmt::Display for HookError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedInHostTests => {
+                write!(f, "Dobby hooks are unavailable in host-test builds")
+            }
+            Self::DobbyFailed(status) => write!(f, "Dobby hook failed with status {status}"),
+            Self::ProtectionChangeFailed(address) => {
+                write!(f, "could not make hook target writable at {address:#x}")
+            }
+            Self::ProtectionRestoreFailed {
+                address,
+                hook_status,
+            } => write!(
+                f,
+                "could not restore memory protection at {address:#x} after Dobby status {hook_status}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for HookError {}
 
 fn clear_pending_exception(env: &mut JNIEnv<'_>) {
     if env.exception_check().unwrap_or(false) {
@@ -66,14 +98,54 @@ pub fn calculate_checksum(buffer: &[u8]) -> u32 {
     buffer.iter().map(|&b| b as u32).sum()
 }
 
-pub fn hook(target: *mut std::ffi::c_void, replace: *mut std::ffi::c_void, backup: *mut *mut std::ffi::c_void) -> bool {
-    let prot = get_page_protection(target);
-    set_page_protection(target, libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC);
-    
-    unsafe {
-        let result = crate::includes::dobby::DobbyHook(target, replace, backup) == 0;
-        set_page_protection(target, prot);
-        result
+pub fn hook(
+    target: *mut std::ffi::c_void,
+    replace: *mut std::ffi::c_void,
+    backup: *mut *mut std::ffi::c_void,
+) -> bool {
+    match try_hook(target, replace, backup) {
+        Ok(()) => true,
+        Err(error @ HookError::ProtectionRestoreFailed { hook_status: 0, .. }) => {
+            log::error!("{error}");
+            true
+        }
+        Err(error) => {
+            log::error!("{error}");
+            false
+        }
+    }
+}
+
+pub fn try_hook(
+    target: *mut std::ffi::c_void,
+    replace: *mut std::ffi::c_void,
+    backup: *mut *mut std::ffi::c_void,
+) -> Result<(), HookError> {
+    #[cfg(all(feature = "host-tests", not(target_os = "android")))]
+    {
+        let _ = (target, replace, backup);
+        Err(HookError::UnsupportedInHostTests)
+    }
+    #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
+    {
+        let address = target as usize;
+        let prot = get_page_protection(target);
+        if !set_page_protection(target, libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC) {
+            return Err(HookError::ProtectionChangeFailed(address));
+        }
+
+        let status = unsafe { crate::includes::dobby::DobbyHook(target, replace, backup) };
+        if !set_page_protection(target, prot) {
+            return Err(HookError::ProtectionRestoreFailed {
+                address,
+                hook_status: status,
+            });
+        }
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(HookError::DobbyFailed(status))
+        }
     }
 }
 
@@ -423,5 +495,17 @@ mod tests {
     fn test_calc_md5() {
         let hash = calc_md5("Hello, World!");
         assert_eq!(hash, "65a8e27d8879283831b664bd8b7f0ad4");
+    }
+
+    #[cfg(all(feature = "host-tests", not(target_os = "android")))]
+    #[test]
+    fn dobby_hook_reports_host_test_unsupported() {
+        let error = try_hook(
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+        .unwrap_err();
+        assert_eq!(error, HookError::UnsupportedInHostTests);
     }
 }

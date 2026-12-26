@@ -1,9 +1,14 @@
 //! Exports the library's C ABI for lifecycle, rendering, UI, and host input.
 //! Borrowed Android events are validated and copied into queues rather than
 //! retained past the call that receives them.
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 use crate::hooks;
-use crate::imgui_api::platform::android::{TouchEvent, TouchPoint};
-use std::ffi::{c_char, c_void};
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
+use crate::imgui_api::platform::android::TouchEvent;
+use crate::imgui_api::platform::android::TouchPoint;
+use std::ffi::c_char;
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
+use std::ffi::c_void;
 use std::slice;
 
 const MAX_ACTIVE_POINTERS: usize = 32;
@@ -68,6 +73,7 @@ enum AndroidTouchAction {
     Cancel,
 }
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[no_mangle]
 pub extern "C" fn cheat_library_rs_initialize() -> i32 {
     if hooks::initialize() {
@@ -78,6 +84,7 @@ pub extern "C" fn cheat_library_rs_initialize() -> i32 {
     }
 }
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[no_mangle]
 pub extern "C" fn cheat_library_rs_shutdown() -> i32 {
     if hooks::shutdown() {
@@ -87,12 +94,18 @@ pub extern "C" fn cheat_library_rs_shutdown() -> i32 {
     }
 }
 
-#[no_mangle]
+#[cfg_attr(
+    not(all(feature = "host-tests", not(target_os = "android"))),
+    no_mangle
+)]
 pub extern "C" fn cheat_library_rs_version() -> *const c_char {
     concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast()
 }
 
-#[no_mangle]
+#[cfg_attr(
+    not(all(feature = "host-tests", not(target_os = "android"))),
+    no_mangle
+)]
 pub extern "C" fn cheat_library_rs_save_menu_config(volume_shortcut: bool, hide_icon: bool) -> i32 {
     let config = crate::config::MenuConfig {
         volume_shortcut,
@@ -107,7 +120,10 @@ pub extern "C" fn cheat_library_rs_save_menu_config(volume_shortcut: bool, hide_
     }
 }
 
-#[no_mangle]
+#[cfg_attr(
+    not(all(feature = "host-tests", not(target_os = "android"))),
+    no_mangle
+)]
 pub extern "C" fn cheat_library_rs_load_menu_config(
     volume_shortcut: *mut bool,
     hide_icon: *mut bool,
@@ -127,7 +143,10 @@ pub extern "C" fn cheat_library_rs_load_menu_config(
     }
 }
 
-#[no_mangle]
+#[cfg_attr(
+    not(all(feature = "host-tests", not(target_os = "android"))),
+    no_mangle
+)]
 pub extern "C" fn cheat_library_rs_delete_menu_config() -> i32 {
     match crate::config::delete_menu_config() {
         Ok(()) => STATUS_OK,
@@ -137,7 +156,10 @@ pub extern "C" fn cheat_library_rs_delete_menu_config() -> i32 {
     }
 }
 
-#[no_mangle]
+#[cfg_attr(
+    not(all(feature = "host-tests", not(target_os = "android"))),
+    no_mangle
+)]
 pub extern "C" fn cheat_library_rs_open_url(url: *const c_char) -> i32 {
     if url.is_null() {
         return ERROR_INVALID_ARGUMENT;
@@ -155,13 +177,19 @@ pub extern "C" fn cheat_library_rs_open_url(url: *const c_char) -> i32 {
 }
 
 #[cfg(feature = "substrate")]
-#[no_mangle]
+#[cfg_attr(
+    not(all(feature = "host-tests", not(target_os = "android"))),
+    no_mangle
+)]
 pub extern "C" fn cheat_library_rs_substrate_available() -> i32 {
     i32::from(crate::includes::substrate::available())
 }
 
 #[cfg(feature = "substrate")]
-#[no_mangle]
+#[cfg_attr(
+    not(all(feature = "host-tests", not(target_os = "android"))),
+    no_mangle
+)]
 pub unsafe extern "C" fn cheat_library_rs_substrate_hook(
     target: *mut std::ffi::c_void,
     replacement: *mut std::ffi::c_void,
@@ -181,6 +209,7 @@ pub unsafe extern "C" fn cheat_library_rs_substrate_hook(
     }
 }
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[no_mangle]
 pub extern "C" fn cheat_library_rs_initialize_imgui_overlay(density: f32) -> i32 {
     if hooks::initialize_render(density) {
@@ -190,6 +219,7 @@ pub extern "C" fn cheat_library_rs_initialize_imgui_overlay(density: f32) -> i32
     }
 }
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[no_mangle]
 pub extern "C" fn cheat_library_rs_render_imgui_overlay(width: i32, height: i32) -> i32 {
     if width <= 0 || height <= 0 {
@@ -202,6 +232,7 @@ pub extern "C" fn cheat_library_rs_render_imgui_overlay(width: i32, height: i32)
     }
 }
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[no_mangle]
 pub extern "C" fn cheat_library_rs_shutdown_imgui_overlay() -> i32 {
     if hooks::shutdown_render() {
@@ -212,7 +243,10 @@ pub extern "C" fn cheat_library_rs_shutdown_imgui_overlay() -> i32 {
 }
 
 /// Returns the most recently published ImGui text-input request.
-#[no_mangle]
+#[cfg_attr(
+    not(all(feature = "host-tests", not(target_os = "android"))),
+    no_mangle
+)]
 pub extern "C" fn cheat_library_rs_wants_text_input() -> i32 {
     i32::from(crate::imgui_api::frame::wants_text_input())
 }
@@ -223,6 +257,7 @@ pub extern "C" fn cheat_library_rs_wants_text_input() -> i32 {
 ///
 /// # Safety
 /// `event` must point to a valid `AInputEvent` that remains valid for this call.
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[no_mangle]
 pub unsafe extern "C" fn cheat_library_rs_handle_android_input_event(event: *mut c_void) -> i32 {
     if event.is_null() {
@@ -329,6 +364,7 @@ unsafe fn queue_native_motion_event(event: *mut c_void) -> i32 {
 /// # Safety
 /// If `pointer_count` is nonzero, `pointers` must reference that many readable
 /// `CheatLibraryRsTouchPoint` values for the duration of this call.
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[no_mangle]
 pub unsafe extern "C" fn cheat_library_rs_touch_event(
     action: i32,
@@ -393,7 +429,10 @@ pub unsafe extern "C" fn cheat_library_rs_touch_event(
 /// # Safety
 /// If `length` is nonzero, `text` must point to `length` readable UTF-16 code
 /// units for the duration of this call.
-#[no_mangle]
+#[cfg_attr(
+    not(all(feature = "host-tests", not(target_os = "android"))),
+    no_mangle
+)]
 pub unsafe extern "C" fn cheat_library_rs_queue_committed_text_utf16(
     text: *const u16,
     length: usize,
@@ -416,6 +455,7 @@ pub unsafe extern "C" fn cheat_library_rs_queue_committed_text_utf16(
     }
 }
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 fn dispatch_touch_event(event: TouchEvent<'_>) -> i32 {
     match hooks::queue_touch_event(event) {
         Ok(true) => STATUS_TOUCH_CAPTURED,
@@ -424,6 +464,7 @@ fn dispatch_touch_event(event: TouchEvent<'_>) -> i32 {
     }
 }
 
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 fn queue_touch_cancellation() {
     if let Err(error) = hooks::queue_touch_event(TouchEvent::Cancel) {
         log::error!("Unable to cancel C ABI touch stream: {error}");
