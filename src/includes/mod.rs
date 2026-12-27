@@ -27,6 +27,5 @@ pub use crate::includes::tools::jni_stuff::{
     hide_soft_keyboard_input, init_jvm, open_url, show_soft_keyboard_input, with_env,
     write_clipboard, AndroidBuildInfo, AndroidPackageInfo,
 };
-pub use crate::includes::tools::str_enc::StrEnc;
 pub use crate::includes::tools::tools::*;
 // MonoString from tools is intentionally not re-exported here; use includes::tools::mono_string directly if needed

@@ -1,3 +1,4 @@
+use crate::includes::tools::obfuscation::with_obfstr;
 use libc::dlsym;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{c_void, CStr};
@@ -112,7 +113,6 @@ fn publish_once<T>(cell: &OnceLock<T>, value: T) -> Result<(), T> {
     cell.set(value)
 }
 
-pub const DEFAULT_IL2CPP_LIBRARY: &str = "libil2cpp.so";
 const DEFAULT_IL2CPP_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const DEFAULT_IL2CPP_POLL_ATTEMPTS: usize = 720;
 const DOMAIN_ASSEMBLY_RETRY_INTERVAL: Duration = Duration::from_millis(50);
@@ -387,7 +387,9 @@ fn install_il2cpp_init_hook(libname: &str) -> Result<(), Il2CppAttachError> {
 }
 
 pub fn il2cpp_base() -> usize {
-    il2cpp_base_for_library(DEFAULT_IL2CPP_LIBRARY)
+    with_obfstr!("libil2cpp.so", |library_name| {
+        il2cpp_base_for_library(library_name)
+    })
 }
 
 struct LibraryBaseSearch<'a> {
@@ -609,11 +611,7 @@ pub fn attach_wait(
             }
         }
 
-        let ready = if libname == DEFAULT_IL2CPP_LIBRARY {
-            is_il2cpp_ready()
-        } else {
-            is_runtime_ready(libname)
-        };
+        let ready = is_runtime_ready(libname);
         if library_seen && ready {
             if let Err(error) = attach_runtime(libname) {
                 *LAST_ATTACH_ERROR
@@ -655,11 +653,13 @@ pub fn wait_for_il2cpp(
 }
 
 pub fn wait_for_il2cpp_default() -> Result<(), Il2CppAttachError> {
-    attach_wait(
-        DEFAULT_IL2CPP_LIBRARY,
-        DEFAULT_IL2CPP_POLL_ATTEMPTS,
-        DEFAULT_IL2CPP_POLL_INTERVAL,
-    )
+    with_obfstr!("libil2cpp.so", |library_name| {
+        attach_wait(
+            library_name,
+            DEFAULT_IL2CPP_POLL_ATTEMPTS,
+            DEFAULT_IL2CPP_POLL_INTERVAL,
+        )
+    })
 }
 
 pub fn is_il2cpp_attached() -> bool {
@@ -689,7 +689,9 @@ fn is_runtime_ready(libname: &str) -> bool {
 /// Checks only process mappings and the post-return `il2cpp_init` signal.
 /// It also waits for the first EGL frame. It never calls an IL2CPP API.
 pub fn is_il2cpp_ready() -> bool {
-    is_runtime_ready(DEFAULT_IL2CPP_LIBRARY)
+    with_obfstr!("libil2cpp.so", |library_name| {
+        is_runtime_ready(library_name)
+    })
 }
 
 /// Marks the first rendered EGL frame; this is a readiness signal, not an
@@ -722,11 +724,13 @@ pub fn prepare_il2cpp_init_hook(
 }
 
 pub fn prepare_il2cpp_init_hook_default() -> Result<(), Il2CppAttachError> {
-    prepare_il2cpp_init_hook(
-        DEFAULT_IL2CPP_LIBRARY,
-        DEFAULT_IL2CPP_POLL_ATTEMPTS,
-        DEFAULT_IL2CPP_POLL_INTERVAL,
-    )
+    with_obfstr!("libil2cpp.so", |library_name| {
+        prepare_il2cpp_init_hook(
+            library_name,
+            DEFAULT_IL2CPP_POLL_ATTEMPTS,
+            DEFAULT_IL2CPP_POLL_INTERVAL,
+        )
+    })
 }
 
 pub fn last_attach_error() -> Option<String> {
