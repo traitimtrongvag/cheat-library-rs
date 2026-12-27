@@ -3,6 +3,7 @@
 //! become queued Android-style events, never direct ImGui calls on Unity's thread.
 use crate::imgui_api::platform::android::{TouchEvent, TouchPoint};
 use crate::includes::il2cpp_sdk as sdk;
+use crate::includes::tools::obfuscation::obfstr;
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -287,7 +288,13 @@ fn install_hook(
             original.store(original_function.as_ptr(), Ordering::Release);
         }
         Err(error) => {
-            log::error!("[unity-input] failed to install UnityEngine.Input.{name} hook: {error}");
+            log::error!(
+                "{}{}{}{}",
+                obfstr!("[unity-input] failed to install UnityEngine.Input."),
+                name,
+                obfstr!(" hook: "),
+                error
+            );
         }
     }
 }
@@ -295,7 +302,10 @@ fn install_hook(
 unsafe extern "C" fn hooked_get_touch_count(method_info: *const c_void) -> i32 {
     let original = load_original(&ORIGINAL_GET_TOUCH_COUNT);
     if original.is_null() {
-        log::error!("[unity-input] get_touchCount original function is unavailable");
+        log::error!(
+            "{}",
+            obfstr!("[unity-input] get_touchCount original function is unavailable")
+        );
         return 0;
     }
     let original: GetTouchCountFn = unsafe { std::mem::transmute(original) };
@@ -308,7 +318,10 @@ unsafe extern "C" fn hooked_get_touch_count(method_info: *const c_void) -> i32 {
     let touch_method = GET_TOUCH_METHOD.load(Ordering::Acquire);
     let touch_method_info = GET_TOUCH_METHOD_INFO.load(Ordering::Acquire);
     if touch_method.is_null() || touch_method_info.is_null() {
-        log::error!("[unity-input] GetTouch method or metadata is unavailable");
+        log::error!(
+            "{}",
+            obfstr!("[unity-input] GetTouch method or metadata is unavailable")
+        );
         cancel_unity_touch();
         return count;
     }
@@ -342,7 +355,11 @@ fn process_unity_touch(phase: i32, point: TouchPoint) -> bool {
             captured
         }
         Err(error) => {
-            log::error!("[unity-input] failed to queue touch event: {error}");
+            log::error!(
+                "{}: {}",
+                obfstr!("[unity-input] failed to queue touch event"),
+                error
+            );
             tracker.reset();
             false
         }
@@ -357,7 +374,11 @@ fn cancel_unity_touch() {
     match queue_unity_touch_event(event) {
         Ok(captured) => tracker.last_captured = captured,
         Err(error) => {
-            log::error!("[unity-input] failed to queue touch cancellation: {error}");
+            log::error!(
+                "{}: {}",
+                obfstr!("[unity-input] failed to queue touch cancellation"),
+                error
+            );
             tracker.reset();
         }
     }
@@ -394,7 +415,10 @@ pub(crate) fn reset_touch_state() {
 unsafe extern "C" fn hooked_get_mouse_button(button: i32, method_info: *const c_void) -> bool {
     let original = load_original(&ORIGINAL_GET_MOUSE_BUTTON);
     if original.is_null() {
-        log::error!("[unity-input] GetMouseButton original function is unavailable");
+        log::error!(
+            "{}",
+            obfstr!("[unity-input] GetMouseButton original function is unavailable")
+        );
         return false;
     }
     let captured = crate::imgui_api::unity_input_wants_capture_mouse();

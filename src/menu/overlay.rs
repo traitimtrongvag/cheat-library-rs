@@ -2,6 +2,7 @@ use crate::imgui_api::{
     font::{self, FontId},
     style, theme, Context, ImGuiInitError, Theme,
 };
+use crate::includes::tools::obfuscation::obfstr;
 
 const MENU_FONT_SCALE: f32 = 2.0;
 const MENU_WIDGET_SCALE: f32 = 3.0;
@@ -111,7 +112,7 @@ impl crate::integration::NativeIntegration for OverlayIntegration {
             Ok(bounds) => crate::integration::set_touch_capture_rect(bounds),
             Err(error) => {
                 crate::integration::set_touch_capture_rect(None);
-                log::error!("Unable to render ImGui overlay: {error}");
+                log::error!("{}: {}", obfstr!("Unable to render ImGui overlay"), error);
             }
         }
     }

@@ -4,6 +4,7 @@
 mod android_egl;
 
 use crate::imgui_api::platform::android::{TouchEvent, TouchPoint};
+use crate::includes::tools::obfuscation::obfstr;
 pub(crate) use android_egl::EglSnapshot;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -389,13 +390,21 @@ fn insert_registration(
 
 pub(crate) fn initialize_render(density: f32) -> bool {
     if let Err(error) = library_initialize() {
-        log::error!("Native integration registration failed: {error}");
+        log::error!(
+            "{}: {}",
+            obfstr!("Native integration registration failed"),
+            error
+        );
         return false;
     }
     match with_runtime(|runtime| runtime.initialize_render(density)).and_then(|result| result) {
         Ok(()) => true,
         Err(error) => {
-            log::error!("Native render initialization failed: {error}");
+            log::error!(
+                "{}: {}",
+                obfstr!("Native render initialization failed"),
+                error
+            );
             false
         }
     }
@@ -409,7 +418,7 @@ pub(crate) fn render(width: i32, height: i32) -> bool {
     if let Err(error) = with_runtime(|runtime| runtime.render(width, height)).and_then(|result| result)
     {
         if error != IntegrationError::RenderNotInitialized {
-            log::error!("Native integration render failed: {error}");
+            log::error!("{}: {}", obfstr!("Native integration render failed"), error);
         }
         return false;
     }
@@ -447,7 +456,11 @@ pub(crate) fn render_from_egl_swap_buffers(
             *last_error = Some(error.clone());
             drop(last_error);
             if should_log {
-                log::error!("EGL-hook ImGui initialization/render failed: {error}");
+                log::error!(
+                    "{}: {}",
+                    obfstr!("EGL-hook ImGui initialization/render failed"),
+                    error
+                );
             }
             false
         }
@@ -476,7 +489,11 @@ pub(crate) fn set_touch_capture_rect(rect: Option<TouchRect>) {
 
 pub(crate) fn shutdown_render() -> bool {
     if let Err(error) = shutdown_runtime() {
-        log::error!("Native integration shutdown failed: {error}");
+        log::error!(
+            "{}: {}",
+            obfstr!("Native integration shutdown failed"),
+            error
+        );
         return false;
     }
     true
@@ -484,7 +501,7 @@ pub(crate) fn shutdown_render() -> bool {
 
 pub(crate) fn library_shutdown() -> Result<(), String> {
     if let Err(error) = shutdown_runtime() {
-        log::error!("Native library shutdown failed: {error}");
+        log::error!("{}: {}", obfstr!("Native library shutdown failed"), error);
         return Err(error.to_string());
     }
     LIBRARY_INITIALIZED.store(false, Ordering::Release);
@@ -757,7 +774,11 @@ impl IntegrationRuntime {
         let events: VecDeque<_> = lock_touch_dispatcher().pending.drain(..).collect();
         for event in events {
             if let Err(error) = self.process_touch_event(event.as_event()) {
-                log::error!("Touch event processing failed; recovering input state: {error}");
+                log::error!(
+                    "{}: {}",
+                    obfstr!("Touch event processing failed; recovering input state"),
+                    error
+                );
                 let retry_cancellation = !matches!(event, PendingTouchEvent::Cancel);
                 let mut dispatcher = lock_touch_dispatcher();
                 dispatcher.pending.clear();

@@ -9,6 +9,7 @@ pub use crate::offsets::*;
 use crate::imgui_api::platform::android::TouchEvent;
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 use crate::includes::dobby::{DobbyDestroy, RT_SUCCESS};
+use crate::includes::tools::obfuscation::obfstr;
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -77,7 +78,10 @@ struct InstalledHook {
 extern "C" fn hooked_anativewindow_get_width(window: *mut c_void) -> i32 {
     let original = ORIG_ANWINDOW_GET_WIDTH.load(Ordering::Acquire);
     if original.is_null() {
-        log::error!("[hook] ANativeWindow_getWidth original function is unavailable");
+        log::error!(
+            "{}",
+            obfstr!("[hook] ANativeWindow_getWidth original function is unavailable")
+        );
         return 0;
     }
     let orig: GetWidthFn = unsafe { std::mem::transmute(original) };
@@ -89,7 +93,10 @@ extern "C" fn hooked_anativewindow_get_width(window: *mut c_void) -> i32 {
 extern "C" fn hooked_anativewindow_get_height(window: *mut c_void) -> i32 {
     let original = ORIG_ANWINDOW_GET_HEIGHT.load(Ordering::Acquire);
     if original.is_null() {
-        log::error!("[hook] ANativeWindow_getHeight original function is unavailable");
+        log::error!(
+            "{}",
+            obfstr!("[hook] ANativeWindow_getHeight original function is unavailable")
+        );
         return 0;
     }
     let orig: GetHeightFn = unsafe { std::mem::transmute(original) };
@@ -101,7 +108,10 @@ extern "C" fn hooked_anativewindow_get_height(window: *mut c_void) -> i32 {
 extern "C" fn hooked_egl_swap_buffers(display: *mut c_void, surface: *mut c_void) -> u32 {
     let original = ORIG_EGL_SWAP_BUFFERS.load(Ordering::Acquire);
     if original.is_null() {
-        log::error!("[hook] eglSwapBuffers original function is unavailable");
+        log::error!(
+            "{}",
+            obfstr!("[hook] eglSwapBuffers original function is unavailable")
+        );
         return 0;
     }
     let orig: EglSwapBuffersFn = unsafe { std::mem::transmute(original) };
@@ -210,8 +220,12 @@ fn rollback_hooks(installed: Vec<InstalledHook>) {
             hook.original.store(ptr::null_mut(), Ordering::Release);
         } else {
             log::error!(
-                "[dobby] rollback failed for target {:?}: {rc}; retaining original function pointer",
-                hook.target
+                "{}{:?}{}{}{}",
+                obfstr!("[dobby] rollback failed for target "),
+                hook.target,
+                obfstr!(": "),
+                rc,
+                obfstr!("; retaining original function pointer"),
             );
         }
     }
@@ -251,7 +265,7 @@ fn initialize_for_epoch(epoch: u64) -> bool {
         return false;
     }
     if let Err(error) = ensure_hooks_installed() {
-        log::error!("[coord] Hook installation failed: {error}");
+        log::error!("{}: {}", obfstr!("[coord] Hook installation failed"), error);
         return false;
     }
 
@@ -270,7 +284,11 @@ fn initialize_for_epoch(epoch: u64) -> bool {
             }
             Err(error) => {
                 *state = ManagerState::Failed(error);
-                log::error!("[coord] Native integration registration failed: {error}");
+                log::error!(
+                    "{}: {}",
+                    obfstr!("[coord] Native integration registration failed"),
+                    error
+                );
                 false
             }
         },
@@ -310,7 +328,11 @@ fn initialize_il2cpp_async() {
         Ok(_) => {}
         Err(error) => {
             IL2CPP_DISCOVERY_PENDING.store(false, Ordering::Release);
-            log::error!("[init] failed to start IL2CPP discovery thread: {error}");
+            log::error!(
+                "{}: {}",
+                obfstr!("[init] failed to start IL2CPP discovery thread"),
+                error
+            );
         }
     }
 }
@@ -377,7 +399,11 @@ pub(crate) fn shutdown() -> bool {
         }
         Err(error) => {
             *lock_state() = ManagerState::Active;
-            log::error!("[coord] Native integration shutdown was rejected: {error}");
+            log::error!(
+                "{}: {}",
+                obfstr!("[coord] Native integration shutdown was rejected"),
+                error
+            );
             false
         }
     }
@@ -415,14 +441,21 @@ pub(crate) fn initialize_async() -> bool {
         .name("integration-init".into())
         .spawn(move || {
             if !initialize_for_epoch(epoch) {
-                log::error!("[init] asynchronous native initialization failed or was cancelled");
+                log::error!(
+                    "{}",
+                    obfstr!("[init] asynchronous native initialization failed or was cancelled")
+                );
             }
             INITIALIZATION_PENDING.store(false, Ordering::Release);
         }) {
         Ok(_) => true,
         Err(error) => {
             INITIALIZATION_PENDING.store(false, Ordering::Release);
-            log::error!("[init] failed to start native initialization thread: {error}");
+            log::error!(
+                "{}: {}",
+                obfstr!("[init] failed to start native initialization thread"),
+                error
+            );
             false
         }
     }

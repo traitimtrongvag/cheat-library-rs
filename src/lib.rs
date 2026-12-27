@@ -33,10 +33,18 @@ pub extern "system" fn JNI_OnLoad(
     );
 
     if let Err(error) = unsafe { helper::initialize(_vm) } {
-        log::error!("Media-volume controls are unavailable: {error}");
+        log::error!(
+            "{}: {}",
+            crate::includes::tools::obfuscation::obfstr!("Media-volume controls are unavailable"),
+            error
+        );
     }
     if let Err(error) = unsafe { config::initialize(_vm) } {
-        log::error!("Menu config persistence is unavailable: {error}");
+        log::error!(
+            "{}: {}",
+            crate::includes::tools::obfuscation::obfstr!("Menu config persistence is unavailable"),
+            error
+        );
     }
     if let Ok(vm) = unsafe { jni::JavaVM::from_raw(_vm) } {
         crate::includes::init_jvm(&vm);

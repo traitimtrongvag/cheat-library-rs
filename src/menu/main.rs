@@ -3,6 +3,7 @@ use crate::imgui_api::{
     WINDOW_NO_BACKGROUND, WINDOW_NO_MOVE, WINDOW_NO_RESIZE, WINDOW_NO_TITLE_BAR,
 };
 use crate::imgui_api::window::{WINDOW_NO_SCROLLBAR, WINDOW_NO_SCROLL_WITH_MOUSE};
+use crate::includes::tools::obfuscation::{obfstr, with_obfstr};
 use crate::integration::TouchRect;
 use std::cell::RefCell;
 
@@ -10,7 +11,6 @@ const TAB_COUNT: usize = 7;
 const TAB_GAP: f32 = 3.0;
 const TAB_HEIGHT: f32 = 45.0;
 const ANIMATION_SPEED: f32 = 2.4;
-const MOD_AUTHOR: &str = "Your Name";
 const IMGUI_TABLE_BORDERS_INNER_V: i32 = 1 << 9;
 const IMGUI_COL_BUTTON: i32 = 21;
 const IMGUI_COL_BUTTON_HOVERED: i32 = 22;
@@ -29,39 +29,62 @@ const POPUP_FLAGS: i32 = WINDOW_ALWAYS_AUTO_RESIZE | WINDOW_NO_MOVE;
 #[derive(Clone, Copy)]
 struct Tab {
     icon: char,
-    label: &'static str,
+    label: TabLabel,
+}
+
+#[derive(Clone, Copy)]
+enum TabLabel {
+    Option1,
+    Option2,
+    Option3,
+    Option4,
+    Option5,
+    Setting,
+    About,
 }
 
 const TABS: [Tab; TAB_COUNT] = [
     Tab {
         icon: '\u{f0ad}',
-        label: "Option 1",
+        label: TabLabel::Option1,
     },
     Tab {
         icon: '\u{f578}',
-        label: "Option 2",
+        label: TabLabel::Option2,
     },
     Tab {
         icon: '\u{f6e3}',
-        label: "Option 3",
+        label: TabLabel::Option3,
     },
     Tab {
         icon: '\u{f188}',
-        label: "Option 4",
+        label: TabLabel::Option4,
     },
     Tab {
         icon: '\u{f06c}',
-        label: "Option 5",
+        label: TabLabel::Option5,
     },
     Tab {
         icon: '\u{f085}',
-        label: "Setting",
+        label: TabLabel::Setting,
     },
     Tab {
         icon: '\u{f2bd}',
-        label: "About",
+        label: TabLabel::About,
     },
 ];
+
+fn with_tab_label<T>(label: TabLabel, callback: impl FnOnce(&str) -> T) -> T {
+    match label {
+        TabLabel::Option1 => with_obfstr!("Option 1", |text| callback(text)),
+        TabLabel::Option2 => with_obfstr!("Option 2", |text| callback(text)),
+        TabLabel::Option3 => with_obfstr!("Option 3", |text| callback(text)),
+        TabLabel::Option4 => with_obfstr!("Option 4", |text| callback(text)),
+        TabLabel::Option5 => with_obfstr!("Option 5", |text| callback(text)),
+        TabLabel::Setting => with_obfstr!("Setting", |text| callback(text)),
+        TabLabel::About => with_obfstr!("About", |text| callback(text)),
+    }
+}
 
 struct MenuState {
     menu_open: bool,
@@ -209,14 +232,14 @@ fn render_menu(
         state.icon_position[1] + (state.menu_position[1] - state.icon_position[1]) * eased,
     ];
 
-    ui.open_popup("##MenuMod")?;
+    ui.open_popup(obfstr!("##MenuMod"))?;
     ui.set_next_size(
         menu_size[0] * eased,
         menu_size[1] * eased,
         WindowCondition::Always,
     )?;
     ui.set_next_position(animated_position[0], animated_position[1], WindowCondition::Always)?;
-    let bounds = ui.popup_modal("##MenuMod", None, TAB_WINDOW_FLAGS, |ui| {
+    let bounds = ui.popup_modal(obfstr!("##MenuMod"), None, TAB_WINDOW_FLAGS, |ui| {
         if state.animation_progress > 0.2 {
             draw_menu_contents(ui, state, menu_size[0], icon_font, display)?;
         }
@@ -246,7 +269,7 @@ fn draw_menu_contents(
     let cursor = ui.cursor_screen_position()?;
     let current_y = cursor[1] - window_y;
     let child_height = (window_height - current_y - 20.0).max(100.0);
-    let _ = ui.child("##TabContent", 0.0, child_height, false, 0, |ui| {
+    let _ = ui.child(obfstr!("##TabContent"), 0.0, child_height, false, 0, |ui| {
         draw_tab_contents(ui, state, menu_width, display)
     })?;
     Ok(())
@@ -260,7 +283,11 @@ fn draw_header(
     window_width: f32,
 ) -> Result<(), UiError> {
     ui.set_cursor_position(54.0, 0.0)?;
-    ui.invisible_button("##HeaderDrag", (window_width - 54.0).max(1.0), 50.0)?;
+    ui.invisible_button(
+        obfstr!("##HeaderDrag"),
+        (window_width - 54.0).max(1.0),
+        50.0,
+    )?;
     let hovered = ui.item_hovered()?;
     if hovered {
         ui.draw_rect_filled(
@@ -278,7 +305,9 @@ fn draw_header(
         state.icon_position = [state.menu_position[0] - 70.0, state.menu_position[1]];
     }
 
-    let author_text = format!("Modded by {MOD_AUTHOR}");
+    let author_text = with_obfstr!("Modded by ", |prefix| {
+        with_obfstr!("Your Name", |author| format!("{prefix}{author}"))
+    });
     let title_size = ui.calc_text_size(&author_text)?;
     ui.draw_text_at(
         window_x + (window_width - title_size[0]) * 0.5,
@@ -301,7 +330,7 @@ fn draw_header(
                             ui.with_style_color(
                                 IMGUI_COL_BUTTON_ACTIVE,
                                 [0.6, 0.0, 0.0, 1.0],
-                                |ui| ui.button_size("##CloseMenu", 27.0, 27.0),
+                                |ui| ui.button_size(obfstr!("##CloseMenu"), 27.0, 27.0),
                             )
                         },
                     )
@@ -405,7 +434,11 @@ fn draw_tabs(
                     let clicked = ui.with_style_color(IMGUI_COL_BUTTON, current, |ui| {
                         ui.with_style_color(IMGUI_COL_BUTTON_HOVERED, hovered, |ui| {
                             ui.with_style_color(IMGUI_COL_BUTTON_ACTIVE, active, |ui| {
-                                ui.button_size(&format!("##Tab{index}"), size[0], size[1])
+                                ui.button_size(
+                                    &format!("{}{}", obfstr!("##Tab"), index),
+                                    size[0],
+                                    size[1],
+                                )
                             })
                         })
                     })?;
@@ -416,24 +449,21 @@ fn draw_tabs(
 
                     let icon = tab.icon.to_string();
                     let icon_size = ui.with_font(icon_font, |ui| ui.calc_text_size(&icon))?;
-                    let label_size = ui.calc_text_size(tab.label)?;
-                    let total_width = icon_size[0] + 8.0 + label_size[0];
-                    let text_x = screen[0] + (size[0] - total_width) * 0.5;
-                    let icon_y = screen[1] + (size[1] - icon_size[1]) * 0.5;
-                    ui.with_font(icon_font, |ui| {
+                    with_tab_label(tab.label, |label| {
+                        let label_size = ui.calc_text_size(label)?;
+                        let total_width = icon_size[0] + 8.0 + label_size[0];
+                        let text_x = screen[0] + (size[0] - total_width) * 0.5;
+                        let icon_y = screen[1] + (size[1] - icon_size[1]) * 0.5;
+                        ui.with_font(icon_font, |ui| {
+                            ui.draw_text_at(text_x, icon_y, [1.0, 1.0, 1.0, 1.0], &icon)
+                        })?;
                         ui.draw_text_at(
-                            text_x,
-                            icon_y,
+                            text_x + icon_size[0] + 8.0,
+                            screen[1] + (size[1] - label_size[1]) * 0.5,
                             [1.0, 1.0, 1.0, 1.0],
-                            &icon,
+                            label,
                         )
                     })?;
-                    ui.draw_text_at(
-                        text_x + icon_size[0] + 8.0,
-                        screen[1] + (size[1] - label_size[1]) * 0.5,
-                        [1.0, 1.0, 1.0, 1.0],
-                        tab.label,
-                    )?;
                 }
                 ui.set_cursor_position(
                     start_x,
@@ -452,46 +482,46 @@ fn draw_tab_contents(
 ) -> Result<(), UiError> {
     match state.selected_tab {
         1 => {
-            let _ = ui.table("##split_table1", 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
-                let _ = ui.checkbox("Example 1", &mut state.examples[0])?;
+            let _ = ui.table(obfstr!("##split_table1"), 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
+                let _ = ui.checkbox(obfstr!("Example 1"), &mut state.examples[0])?;
                 ui.table_next_column()?;
-                let _ = ui.checkbox("Example 2", &mut state.examples[1])?;
+                let _ = ui.checkbox(obfstr!("Example 2"), &mut state.examples[1])?;
                 Ok(())
             })?;
             Ok(())
         }
         2 => {
-            let _ = ui.table("##split_table2", 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
-                let _ = ui.checkbox("Example 3", &mut state.examples[2])?;
+            let _ = ui.table(obfstr!("##split_table2"), 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
+                let _ = ui.checkbox(obfstr!("Example 3"), &mut state.examples[2])?;
                 ui.table_next_column()?;
-                let _ = ui.checkbox("Example 4", &mut state.examples[3])?;
+                let _ = ui.checkbox(obfstr!("Example 4"), &mut state.examples[3])?;
                 Ok(())
             })?;
             Ok(())
         }
         3 => {
-            let _ = ui.table("##split_table3", 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
-                let _ = ui.checkbox("Example 5", &mut state.examples[4])?;
+            let _ = ui.table(obfstr!("##split_table3"), 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
+                let _ = ui.checkbox(obfstr!("Example 5"), &mut state.examples[4])?;
                 ui.table_next_column()?;
-                let _ = ui.checkbox("Example 6", &mut state.examples[5])?;
+                let _ = ui.checkbox(obfstr!("Example 6"), &mut state.examples[5])?;
                 Ok(())
             })?;
             Ok(())
         }
         4 => {
-            let _ = ui.table("##split_table4", 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
-                let _ = ui.checkbox("Example 7", &mut state.examples[6])?;
+            let _ = ui.table(obfstr!("##split_table4"), 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
+                let _ = ui.checkbox(obfstr!("Example 7"), &mut state.examples[6])?;
                 ui.table_next_column()?;
-                let _ = ui.checkbox("Example 8", &mut state.examples[7])?;
+                let _ = ui.checkbox(obfstr!("Example 8"), &mut state.examples[7])?;
                 Ok(())
             })?;
             Ok(())
         }
         5 => {
-            let _ = ui.table("##split_table5", 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
-                let _ = ui.checkbox("Example 9", &mut state.examples[8])?;
+            let _ = ui.table(obfstr!("##split_table5"), 2, IMGUI_TABLE_BORDERS_INNER_V, |ui| {
+                let _ = ui.checkbox(obfstr!("Example 9"), &mut state.examples[8])?;
                 ui.table_next_column()?;
-                let _ = ui.checkbox("Example 10", &mut state.examples[9])?;
+                let _ = ui.checkbox(obfstr!("Example 10"), &mut state.examples[9])?;
                 Ok(())
             })?;
             Ok(())
@@ -503,16 +533,16 @@ fn draw_tab_contents(
             });
             match package_info {
                 Ok(info) => {
-                    ui.text(&format!("Package: {}", info.package_name))?;
+                    ui.text(&format!("{} {}", obfstr!("Package:"), info.package_name))?;
                     let version = info
                         .version_name
                         .as_deref()
                         .filter(|version| !version.is_empty())
                         .map(str::to_owned)
                         .unwrap_or_else(|| info.version_code.to_string());
-                    ui.text(&format!("Version: {version}"))?;
+                    ui.text(&format!("{} {}", obfstr!("Version:"), version))?;
                 }
-                Err(_) => ui.text("Game package information is unavailable")?,
+                Err(_) => ui.text(obfstr!("Game package information is unavailable"))?,
             }
             Ok(())
         }
@@ -526,13 +556,13 @@ fn draw_settings(
     menu_width: f32,
     display: [f32; 2],
 ) -> Result<(), UiError> {
-    ui.text(if state.profile_saved {
-        "A saved menu already exists"
+    if state.profile_saved {
+        with_obfstr!("A saved menu already exists", |text| ui.text(text))?;
     } else {
-        "No menu is currently saved"
-    })?;
+        with_obfstr!("No menu is currently saved", |text| ui.text(text))?;
+    }
     let button_width = (menu_width - 60.0).max(120.0);
-    if ui.button_size("Save Menu", button_width, 0.0)? {
+    if ui.button_size(obfstr!("Save Menu"), button_width, 0.0)? {
         match crate::config::save_menu_config(&state.to_config()) {
             Ok(()) => {
                 state.profile_saved = true;
@@ -542,14 +572,14 @@ fn draw_settings(
         }
     }
     ui.with_disabled(!state.profile_saved, |ui| {
-        if ui.button_size("Delete Menu", button_width, 0.0)? {
+        if ui.button_size(obfstr!("Delete Menu"), button_width, 0.0)? {
             state.show_delete_confirm = true;
         }
         Ok(())
     })?;
 
-    let _ = ui.checkbox("Increase/decrease volume to open menu", &mut state.volume_shortcut)?;
-    let _ = ui.checkbox("Hide Menu Icon", &mut state.hide_icon)?;
+    let _ = ui.checkbox(obfstr!("Increase/decrease volume to open menu"), &mut state.volume_shortcut)?;
+    let _ = ui.checkbox(obfstr!("Hide Menu Icon"), &mut state.hide_icon)?;
     draw_settings_popups(ui, state, display)
 }
 
@@ -559,12 +589,12 @@ fn draw_settings_popups(
     display: [f32; 2],
 ) -> Result<(), UiError> {
     if state.show_save_success {
-        ui.open_popup("Success")?;
+        ui.open_popup(obfstr!("Success"))?;
         center_popup(ui, display)?;
-        let _ = ui.popup_modal("Success", None, POPUP_FLAGS, |ui| {
-            centered_text(ui, "Menu saved successfully!")?;
+        let _ = ui.popup_modal(obfstr!("Success"), None, POPUP_FLAGS, |ui| {
+            centered_text(ui, obfstr!("Menu saved successfully!"))?;
             ui.spacing()?;
-            if centered_button(ui, "OK", 120.0)? {
+            if centered_button(ui, obfstr!("OK"), 120.0)? {
                 state.show_save_success = false;
                 ui.close_current_popup()?;
             }
@@ -572,17 +602,17 @@ fn draw_settings_popups(
         })?;
     }
     if state.show_delete_confirm {
-        ui.open_popup("Confirm")?;
+        ui.open_popup(obfstr!("Confirm"))?;
         center_popup(ui, display)?;
-        let _ = ui.popup_modal("Confirm", None, POPUP_FLAGS, |ui| {
-            centered_text(ui, "Are you sure you want to delete the current menu?")?;
+        let _ = ui.popup_modal(obfstr!("Confirm"), None, POPUP_FLAGS, |ui| {
+            centered_text(ui, obfstr!("Are you sure you want to delete the current menu?"))?;
             ui.spacing()?;
             let [_, _, window_width, _] = ui.current_window_bounds()?;
             let cursor = ui.cursor_screen_position()?;
             let local_y = cursor[1] - ui.current_window_bounds()?[1];
             let total_width = 264.0;
             ui.set_cursor_position((window_width - total_width) * 0.5, local_y)?;
-            if ui.button_size("Yes", 120.0, 0.0)? {
+            if ui.button_size(obfstr!("Yes"), 120.0, 0.0)? {
                 match crate::config::delete_menu_config() {
                     Ok(()) => {
                         state.profile_saved = false;
@@ -597,7 +627,7 @@ fn draw_settings_popups(
                 ui.close_current_popup()?;
             }
             ui.same_line()?;
-            if ui.button_size("No", 120.0, 0.0)? {
+            if ui.button_size(obfstr!("No"), 120.0, 0.0)? {
                 state.show_delete_confirm = false;
                 ui.close_current_popup()?;
             }
@@ -605,12 +635,12 @@ fn draw_settings_popups(
         })?;
     }
     if state.show_delete_success {
-        ui.open_popup("Deleted")?;
+        ui.open_popup(obfstr!("Deleted"))?;
         center_popup(ui, display)?;
-        let _ = ui.popup_modal("Deleted", None, POPUP_FLAGS, |ui| {
-            centered_text(ui, "Menu deleted successfully!")?;
+        let _ = ui.popup_modal(obfstr!("Deleted"), None, POPUP_FLAGS, |ui| {
+            centered_text(ui, obfstr!("Menu deleted successfully!"))?;
             ui.spacing()?;
-            if centered_button(ui, "OK", 120.0)? {
+            if centered_button(ui, obfstr!("OK"), 120.0)? {
                 state.show_delete_success = false;
                 ui.close_current_popup()?;
             }
@@ -658,10 +688,10 @@ fn render_icon(
         state.icon_position[1],
         WindowCondition::Always,
     )?;
-    let bounds = ui.window("##IconWindow", ICON_WINDOW_FLAGS, |ui| {
+    let bounds = ui.window(obfstr!("##IconWindow"), ICON_WINDOW_FLAGS, |ui| {
         if !state.hide_icon {
             let cursor = ui.cursor_screen_position()?;
-            ui.invisible_button("logo_btn", 84.0, 84.0)?;
+            ui.invisible_button(obfstr!("logo_btn"), 84.0, 84.0)?;
             let hovered = ui.item_hovered()?;
             let active = ui.item_active()?;
             let delta = ui.mouse_delta()?;
