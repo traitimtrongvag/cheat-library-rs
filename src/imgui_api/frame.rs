@@ -1,6 +1,7 @@
 //! Owns frame sequencing and frame-scoped state. Queued input is drained before
 //! `NewFrame`, while Unity's capture decision is published after `Render`.
 use super::{context, ffi, ui::Ui, UiError};
+use crate::includes::tools::obfuscation::obfstr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static FRAME_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -48,7 +49,7 @@ pub fn wants_text_input() -> bool {
 #[allow(deprecated)]
 pub fn imgui_new_frame(width: i32, height: i32) {
     if let Err(error) = try_imgui_new_frame(width, height) {
-        log::error!("Unable to begin ImGui frame: {error}");
+        log::error!("{}: {}", obfstr!("Unable to begin ImGui frame"), error);
     }
 }
 
@@ -74,10 +75,18 @@ fn begin_frame(width: i32, height: i32) -> Result<(), ImGuiFrameError> {
         return Err(ImGuiFrameError::PlatformNotReady);
     }
     if let Err(error) = super::platform::android::drain_android_key_events() {
-        log::error!("Unable to deliver queued Android key events to ImGui: {error}");
+        log::error!(
+            "{}: {}",
+            obfstr!("Unable to deliver queued Android key events to ImGui"),
+            error
+        );
     }
     if let Err(error) = super::platform::android::drain_committed_text() {
-        log::error!("Unable to deliver committed Android text to ImGui: {error}");
+        log::error!(
+            "{}: {}",
+            obfstr!("Unable to deliver committed Android text to ImGui"),
+            error
+        );
     }
     if !unsafe { ffi::ImGui_NewFrame() } {
         return Err(ImGuiFrameError::FrameNotReady);
@@ -90,7 +99,7 @@ fn begin_frame(width: i32, height: i32) -> Result<(), ImGuiFrameError> {
 #[allow(deprecated)]
 pub fn imgui_render() {
     if let Err(error) = try_imgui_render() {
-        log::error!("Unable to render ImGui frame: {error}");
+        log::error!("{}: {}", obfstr!("Unable to render ImGui frame"), error);
     }
 }
 

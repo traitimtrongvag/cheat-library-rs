@@ -1,5 +1,6 @@
 use super::platform::android::{self, AndroidInputError, TouchEvent, TouchState};
 use super::{ffi, frame, ui::Ui, ImGuiFrameError, UiError};
+use crate::includes::tools::obfuscation::obfstr;
 use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -138,7 +139,7 @@ impl Drop for Context {
 #[allow(deprecated)]
 pub fn setup_imgui(width: i32, height: i32) {
     if let Err(error) = try_setup_imgui(width, height) {
-        log::error!("Failed to initialize ImGui: {error}");
+        log::error!("{}: {}", obfstr!("Failed to initialize ImGui"), error);
     }
 }
 

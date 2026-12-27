@@ -1,3 +1,4 @@
+use crate::includes::tools::obfuscation::obfstr;
 use jni::objects::{JObject, JValue};
 use jni::{JNIEnv, JavaVM};
 use std::sync::OnceLock;
@@ -54,7 +55,7 @@ pub fn init_jvm(vm: &JavaVM) {
         Ok(vm) => {
             let _ = JVM.set(vm);
         }
-        Err(error) => log::error!("Unable to initialize JNI helpers: {error}"),
+        Err(error) => log::error!("{}: {}", obfstr!("Unable to initialize JNI helpers"), error),
     }
 }
 

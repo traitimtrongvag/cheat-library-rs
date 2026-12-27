@@ -6,6 +6,8 @@ use crate::hooks;
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 use crate::imgui_api::platform::android::TouchEvent;
 use crate::imgui_api::platform::android::TouchPoint;
+#[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
+use crate::includes::tools::obfuscation::obfstr;
 use std::ffi::c_char;
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 use std::ffi::c_void;
@@ -79,7 +81,10 @@ pub extern "C" fn cheat_library_rs_initialize() -> i32 {
     if hooks::initialize() {
         STATUS_OK
     } else {
-        log::error!("Generic native library initialization failed");
+        log::error!(
+            "{}",
+            obfstr!("Generic native library initialization failed")
+        );
         ERROR_INITIALIZATION_FAILED
     }
 }
@@ -467,7 +472,11 @@ fn dispatch_touch_event(event: TouchEvent<'_>) -> i32 {
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 fn queue_touch_cancellation() {
     if let Err(error) = hooks::queue_touch_event(TouchEvent::Cancel) {
-        log::error!("Unable to cancel C ABI touch stream: {error}");
+        log::error!(
+            "{}: {}",
+            obfstr!("Unable to cancel C ABI touch stream"),
+            error
+        );
     }
 }
 
