@@ -1,13 +1,13 @@
 # Rust ImGui API
 
-The Rust API is public through `cheat_library_rs::imgui_api` and is also
+The Rust API is public through `cognac::imgui_api` and is also
 re-exported from the crate root. `Context` owns the native ImGui context and
 renderer. It is thread-bound: create, use, and shut it down on one thread while
 the matching EGL display, context, and draw surface are current. Only one
 ImGui context can be active at a time.
 
 ```rust
-use cheat_library_rs::imgui_api::{font, theme, Context, Theme};
+use cognac::imgui_api::{font, theme, Context, Theme};
 
 // EGL must already be current on this thread.
 let mut imgui = Context::new(0, 0)?;

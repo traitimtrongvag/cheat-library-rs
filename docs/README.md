@@ -10,4 +10,4 @@ Start here, then pick the side of the fence you need:
 - [Fonts and themes](font-theme.md) — atlas setup, bundled fonts, icons, and
   style presets.
 
-The public native header is `include/cheat_library_rs.h`.
+The public native header is `include/cognac.h`.

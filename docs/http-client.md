@@ -7,7 +7,7 @@ headers, raw or JSON bodies, and fully buffered response status, headers, and
 body.
 
 ```rust,no_run
-use cheat_library_rs::includes::http::{HttpClient, HttpMethod};
+use cognac::includes::http::{HttpClient, HttpMethod};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -42,7 +42,7 @@ body as appropriate. `HttpResponse::header_values` returns every value for a
 header name, including repeated headers.
 
 ```rust,no_run
-use cheat_library_rs::includes::http::HttpClient;
+use cognac::includes::http::HttpClient;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = HttpClient::new();

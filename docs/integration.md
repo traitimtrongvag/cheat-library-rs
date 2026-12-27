@@ -20,7 +20,7 @@ so it can use the application context. Clipboard reads and writes use Android's
 primary-clip APIs. No Android permissions are added by these helpers.
 
 The library does not control the soft keyboard from the render thread.
-`cheat_library_rs_wants_text_input()` returns the request published by the most
+`cognac_wants_text_input()` returns the request published by the most
 recently rendered ImGui frame. Android hosts should poll it on the UI thread
 and show or hide the IME using the host's actual focused `View` and its window
 token. Retry when the View is not focused or attached, or the IME operation is
@@ -31,12 +31,12 @@ The NDK backend forwards key and modifier events; NDK keycodes are not treated
 as Unicode. Rust callers can forward a borrowed event through
 `imgui_api::platform::android::handle_input_event()` on the ImGui thread.
 Android hosts that receive events on a separate input thread can instead call
-`cheat_library_rs_handle_android_input_event()`. It copies supported key data
+`cognac_handle_android_input_event()`. It copies supported key data
 into a bounded queue and delivers it before the next ImGui frame.
 
 For soft-keyboard text, forward committed text from the host's Android IME via
 `imgui_api::platform::android::queue_committed_text(&str)` or
-`cheat_library_rs_queue_committed_text_utf16()` from a JNI adapter. The queue is
+`cognac_queue_committed_text_utf16()` from a JNI adapter. The queue is
 thread-safe and delivers text before the next ImGui frame. This supports
 committed text only; composing text and IME edit commands are not bridged.
 Hosts must use an input connection and their focused View to manage keyboard
@@ -81,8 +81,8 @@ enable Unity input without restarting or re-registering the overlay. It does
 not use game-specific offsets.
 
 An Android host can pass a borrowed NDK event to
-`cheat_library_rs_handle_android_input_event()` or convert touch input into
-`CheatLibraryRsTouchPoint` values and call `cheat_library_rs_touch_event()`.
+`cognac_handle_android_input_event()` or convert touch input into
+`cognac_touch_point` values and call `cognac_touch_event()`.
 The native event function does not retain the Android event pointer or replace
 the host's normal input dispatch.
 
@@ -99,15 +99,16 @@ and version.
 
 ## Typical app setup
 
-1. Load the shared library. `JNI_OnLoad` starts hook setup asynchronously.
+1. Load the shared library with `System.loadLibrary("cognac")`.
+   `JNI_OnLoad` starts hook setup asynchronously.
 2. If startup status matters immediately, call
-   `cheat_library_rs_initialize()` and check its result.
+   `cognac_initialize()` and check its result.
 3. Keep the existing EGL loop and let the installed `eglSwapBuffers` hook
    drive the built-in overlay.
 4. In the app's existing input dispatch, forward either NDK events or
    normalized touch events. Preserve normal handling when the C ABI reports
    `INPUT_IGNORED` or `TOUCH_PASSTHROUGH`.
-5. Call `cheat_library_rs_shutdown()` to deactivate the integration. Installed
+5. Call `cognac_shutdown()` to deactivate the integration. Installed
    process hooks remain present but inactive; keep the shared library loaded
    for the rest of the process lifetime.
 

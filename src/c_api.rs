@@ -59,7 +59,7 @@ pub const ERROR_OPERATION_FAILED: i32 = -4;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CheatLibraryRsTouchPoint {
+pub struct CAbiTouchPoint {
     pub pointer_id: i32,
     pub x: f32,
     pub y: f32,
@@ -77,7 +77,7 @@ enum AndroidTouchAction {
 
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[no_mangle]
-pub extern "C" fn cheat_library_rs_initialize() -> i32 {
+pub extern "C" fn cognac_initialize() -> i32 {
     if hooks::initialize() {
         STATUS_OK
     } else {
@@ -91,7 +91,7 @@ pub extern "C" fn cheat_library_rs_initialize() -> i32 {
 
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[no_mangle]
-pub extern "C" fn cheat_library_rs_shutdown() -> i32 {
+pub extern "C" fn cognac_shutdown() -> i32 {
     if hooks::shutdown() {
         STATUS_OK
     } else {
@@ -103,7 +103,7 @@ pub extern "C" fn cheat_library_rs_shutdown() -> i32 {
     not(all(feature = "host-tests", not(target_os = "android"))),
     no_mangle
 )]
-pub extern "C" fn cheat_library_rs_version() -> *const c_char {
+pub extern "C" fn cognac_version() -> *const c_char {
     concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast()
 }
 
@@ -111,7 +111,7 @@ pub extern "C" fn cheat_library_rs_version() -> *const c_char {
     not(all(feature = "host-tests", not(target_os = "android"))),
     no_mangle
 )]
-pub extern "C" fn cheat_library_rs_save_menu_config(volume_shortcut: bool, hide_icon: bool) -> i32 {
+pub extern "C" fn cognac_save_menu_config(volume_shortcut: bool, hide_icon: bool) -> i32 {
     let config = crate::config::MenuConfig {
         volume_shortcut,
         hide_icon,
@@ -119,9 +119,7 @@ pub extern "C" fn cheat_library_rs_save_menu_config(volume_shortcut: bool, hide_
     };
     match crate::config::save_menu_config(&config) {
         Ok(()) => STATUS_OK,
-        Err(_) => {
-            ERROR_OPERATION_FAILED
-        }
+        Err(_) => ERROR_OPERATION_FAILED,
     }
 }
 
@@ -129,10 +127,7 @@ pub extern "C" fn cheat_library_rs_save_menu_config(volume_shortcut: bool, hide_
     not(all(feature = "host-tests", not(target_os = "android"))),
     no_mangle
 )]
-pub extern "C" fn cheat_library_rs_load_menu_config(
-    volume_shortcut: *mut bool,
-    hide_icon: *mut bool,
-) -> i32 {
+pub extern "C" fn cognac_load_menu_config(volume_shortcut: *mut bool, hide_icon: *mut bool) -> i32 {
     if volume_shortcut.is_null() || hide_icon.is_null() {
         return ERROR_INVALID_ARGUMENT;
     }
@@ -142,9 +137,7 @@ pub extern "C" fn cheat_library_rs_load_menu_config(
             *hide_icon = config.hide_icon;
             STATUS_OK
         },
-        Err(_) => {
-            ERROR_OPERATION_FAILED
-        }
+        Err(_) => ERROR_OPERATION_FAILED,
     }
 }
 
@@ -152,12 +145,10 @@ pub extern "C" fn cheat_library_rs_load_menu_config(
     not(all(feature = "host-tests", not(target_os = "android"))),
     no_mangle
 )]
-pub extern "C" fn cheat_library_rs_delete_menu_config() -> i32 {
+pub extern "C" fn cognac_delete_menu_config() -> i32 {
     match crate::config::delete_menu_config() {
         Ok(()) => STATUS_OK,
-        Err(_) => {
-            ERROR_OPERATION_FAILED
-        }
+        Err(_) => ERROR_OPERATION_FAILED,
     }
 }
 
@@ -165,7 +156,7 @@ pub extern "C" fn cheat_library_rs_delete_menu_config() -> i32 {
     not(all(feature = "host-tests", not(target_os = "android"))),
     no_mangle
 )]
-pub extern "C" fn cheat_library_rs_open_url(url: *const c_char) -> i32 {
+pub extern "C" fn cognac_open_url(url: *const c_char) -> i32 {
     if url.is_null() {
         return ERROR_INVALID_ARGUMENT;
     }
@@ -175,9 +166,7 @@ pub extern "C" fn cheat_library_rs_open_url(url: *const c_char) -> i32 {
     };
     match crate::includes::open_url(url) {
         Ok(()) => STATUS_OK,
-        Err(_) => {
-            ERROR_OPERATION_FAILED
-        }
+        Err(_) => ERROR_OPERATION_FAILED,
     }
 }
 
@@ -186,7 +175,7 @@ pub extern "C" fn cheat_library_rs_open_url(url: *const c_char) -> i32 {
     not(all(feature = "host-tests", not(target_os = "android"))),
     no_mangle
 )]
-pub extern "C" fn cheat_library_rs_substrate_available() -> i32 {
+pub extern "C" fn cognac_substrate_available() -> i32 {
     i32::from(crate::includes::substrate::available())
 }
 
@@ -195,7 +184,7 @@ pub extern "C" fn cheat_library_rs_substrate_available() -> i32 {
     not(all(feature = "host-tests", not(target_os = "android"))),
     no_mangle
 )]
-pub unsafe extern "C" fn cheat_library_rs_substrate_hook(
+pub unsafe extern "C" fn cognac_substrate_hook(
     target: *mut std::ffi::c_void,
     replacement: *mut std::ffi::c_void,
     original: *mut *mut std::ffi::c_void,
@@ -216,7 +205,7 @@ pub unsafe extern "C" fn cheat_library_rs_substrate_hook(
 
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[no_mangle]
-pub extern "C" fn cheat_library_rs_initialize_imgui_overlay(density: f32) -> i32 {
+pub extern "C" fn cognac_initialize_imgui_overlay(density: f32) -> i32 {
     if hooks::initialize_render(density) {
         STATUS_OK
     } else {
@@ -226,7 +215,7 @@ pub extern "C" fn cheat_library_rs_initialize_imgui_overlay(density: f32) -> i32
 
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[no_mangle]
-pub extern "C" fn cheat_library_rs_render_imgui_overlay(width: i32, height: i32) -> i32 {
+pub extern "C" fn cognac_render_imgui_overlay(width: i32, height: i32) -> i32 {
     if width <= 0 || height <= 0 {
         return ERROR_INVALID_ARGUMENT;
     }
@@ -239,7 +228,7 @@ pub extern "C" fn cheat_library_rs_render_imgui_overlay(width: i32, height: i32)
 
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[no_mangle]
-pub extern "C" fn cheat_library_rs_shutdown_imgui_overlay() -> i32 {
+pub extern "C" fn cognac_shutdown_imgui_overlay() -> i32 {
     if hooks::shutdown_render() {
         STATUS_OK
     } else {
@@ -252,7 +241,7 @@ pub extern "C" fn cheat_library_rs_shutdown_imgui_overlay() -> i32 {
     not(all(feature = "host-tests", not(target_os = "android"))),
     no_mangle
 )]
-pub extern "C" fn cheat_library_rs_wants_text_input() -> i32 {
+pub extern "C" fn cognac_wants_text_input() -> i32 {
     i32::from(crate::imgui_api::frame::wants_text_input())
 }
 
@@ -264,7 +253,7 @@ pub extern "C" fn cheat_library_rs_wants_text_input() -> i32 {
 /// `event` must point to a valid `AInputEvent` that remains valid for this call.
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[no_mangle]
-pub unsafe extern "C" fn cheat_library_rs_handle_android_input_event(event: *mut c_void) -> i32 {
+pub unsafe extern "C" fn cognac_handle_android_input_event(event: *mut c_void) -> i32 {
     if event.is_null() {
         return ERROR_INVALID_ARGUMENT;
     }
@@ -299,9 +288,7 @@ unsafe fn queue_native_android_input_event(event: *mut c_void) -> i32 {
                 Err(crate::imgui_api::AndroidInputError::ContextUnavailable) => {
                     STATUS_INPUT_IGNORED
                 }
-                Err(_) => {
-                    ERROR_OPERATION_FAILED
-                }
+                Err(_) => ERROR_OPERATION_FAILED,
             }
         }
         AINPUT_EVENT_TYPE_MOTION => unsafe { queue_native_motion_event(event) },
@@ -314,7 +301,7 @@ unsafe fn queue_native_motion_event(event: *mut c_void) -> i32 {
     let packed_action = unsafe { AMotionEvent_getAction(event) };
     let action = packed_action & AMOTION_EVENT_ACTION_MASK;
     if action == 3 {
-        return unsafe { cheat_library_rs_touch_event(action, 0, 0.0, 0.0, std::ptr::null(), 0) };
+        return unsafe { cognac_touch_event(action, 0, 0.0, 0.0, std::ptr::null(), 0) };
     }
     if !matches!(action, 0 | 1 | 2 | 5 | 6) {
         return STATUS_INPUT_IGNORED;
@@ -339,7 +326,7 @@ unsafe fn queue_native_motion_event(event: *mut c_void) -> i32 {
 
     let mut pointers = Vec::with_capacity(pointer_count as usize);
     for index in 0..pointer_count as usize {
-        pointers.push(CheatLibraryRsTouchPoint {
+        pointers.push(CAbiTouchPoint {
             pointer_id: unsafe { AMotionEvent_getPointerId(event, index) },
             x: unsafe { AMotionEvent_getX(event, index) },
             y: unsafe { AMotionEvent_getY(event, index) },
@@ -352,7 +339,7 @@ unsafe fn queue_native_motion_event(event: *mut c_void) -> i32 {
         (std::ptr::null(), 0)
     };
     unsafe {
-        cheat_library_rs_touch_event(
+        cognac_touch_event(
             action,
             pointer.pointer_id,
             pointer.x,
@@ -368,15 +355,15 @@ unsafe fn queue_native_motion_event(event: *mut c_void) -> i32 {
 ///
 /// # Safety
 /// If `pointer_count` is nonzero, `pointers` must reference that many readable
-/// `CheatLibraryRsTouchPoint` values for the duration of this call.
+/// `CAbiTouchPoint` values for the duration of this call.
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 #[no_mangle]
-pub unsafe extern "C" fn cheat_library_rs_touch_event(
+pub unsafe extern "C" fn cognac_touch_event(
     action: i32,
     pointer_id: i32,
     x: f32,
     y: f32,
-    pointers: *const CheatLibraryRsTouchPoint,
+    pointers: *const CAbiTouchPoint,
     pointer_count: usize,
 ) -> i32 {
     let Some(action) = decode_android_touch_action(action) else {
@@ -438,10 +425,7 @@ pub unsafe extern "C" fn cheat_library_rs_touch_event(
     not(all(feature = "host-tests", not(target_os = "android"))),
     no_mangle
 )]
-pub unsafe extern "C" fn cheat_library_rs_queue_committed_text_utf16(
-    text: *const u16,
-    length: usize,
-) -> i32 {
+pub unsafe extern "C" fn cognac_queue_committed_text_utf16(text: *const u16, length: usize) -> i32 {
     if length > MAX_COMMITTED_TEXT_UTF16_UNITS {
         return ERROR_INVALID_ARGUMENT;
     }
@@ -481,7 +465,7 @@ fn queue_touch_cancellation() {
 }
 
 unsafe fn read_touch_points(
-    pointers: *const CheatLibraryRsTouchPoint,
+    pointers: *const CAbiTouchPoint,
     pointer_count: usize,
 ) -> Result<Vec<TouchPoint>, &'static str> {
     if pointer_count > MAX_ACTIVE_POINTERS {

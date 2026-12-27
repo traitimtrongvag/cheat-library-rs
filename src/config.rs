@@ -2,7 +2,7 @@ use jni::objects::{JObject, JValue};
 use jni::{JNIEnv, JavaVM};
 use std::sync::OnceLock;
 
-const PREFERENCES_NAME: &str = "cheat_library_rs";
+const PREFERENCES_NAME: &str = "cognac";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuConfig {
