@@ -29,7 +29,7 @@ pub extern "system" fn JNI_OnLoad(
     android_logger::init_once(
         Config::default()
             .with_max_level(log::LevelFilter::Error)
-            .with_tag("CheatLib"),
+            .with_tag("cognac"),
     );
 
     if let Err(error) = unsafe { helper::initialize(_vm) } {

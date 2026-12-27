@@ -14,7 +14,7 @@ pub use obfany::{obfnum, obfstr};
 /// The callback result is returned, but cannot borrow the local buffer:
 ///
 /// ```compile_fail
-/// use cheat_library_rs::includes::tools::obfuscation::with_obfstr;
+/// use cognac::includes::tools::obfuscation::with_obfstr;
 ///
 /// fn escaped() -> &'static str {
 ///     with_obfstr!("temporary", |name| name)

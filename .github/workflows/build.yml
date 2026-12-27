@@ -44,9 +44,9 @@ jobs:
         export AR=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
         export RUSTFLAGS="-A warnings"
         cargo build --release --target ${{ matrix.target }}
-        test -f target/${{ matrix.target }}/release/libcheat_library_rs.so
+        test -f target/${{ matrix.target }}/release/libcognac.so
     - uses: actions/upload-artifact@v4
       with:
-        name: libcheat-library-rs-${{ matrix.abi }}
-        path: target/${{ matrix.target }}/release/libcheat_library_rs.so
+        name: libcognac-${{ matrix.abi }}
+        path: target/${{ matrix.target }}/release/libcognac.so
         if-no-files-found: error

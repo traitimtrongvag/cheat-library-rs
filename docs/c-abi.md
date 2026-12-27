@@ -1,13 +1,13 @@
 # C ABI
 
 The stable native interface is declared in
-[`include/cheat_library_rs.h`](../include/cheat_library_rs.h). It uses
+[`include/cognac.h`](../include/cognac.h). It uses
 `extern "C"` symbols and plain C data; Java or Kotlin callers need a thin
 app-side JNI adapter.
 
 ## Lifecycle and status
 
-`cheat_library_rs_version()` returns a library-owned, NUL-terminated version
+`cognac_version()` returns a library-owned, NUL-terminated version
 string. The other functions return one of these status values:
 
 | Value | Meaning |
@@ -22,9 +22,9 @@ string. The other functions return one of these status values:
 | `-3` | EGL/render operation unavailable |
 | `-4` | Operation failed |
 
-`cheat_library_rs_initialize()` synchronously confirms hook and integration
+`cognac_initialize()` synchronously confirms hook and integration
 initialization. It is safe to call more than once.
-`cheat_library_rs_shutdown()` deactivates the integrations; process-wide hooks
+`cognac_shutdown()` deactivates the integrations; process-wide hooks
 remain installed but become inactive until initialization runs again. Keep the
 library loaded for the process lifetime after hook installation; shutdown does
 not uninstall hooks or make unloading the shared object safe.
@@ -32,11 +32,11 @@ not uninstall hooks or make unloading the shared object safe.
 The library also attempts generic asynchronous hook initialization from
 `JNI_OnLoad`. That callback's successful return only confirms startup was
 scheduled, not that hook installation finished. Use
-`cheat_library_rs_initialize()` when the caller needs a synchronous result.
+`cognac_initialize()` when the caller needs a synchronous result.
 
 ## Forwarding Android NDK events
 
-`cheat_library_rs_handle_android_input_event(void *event)` accepts a borrowed
+`cognac_handle_android_input_event(void *event)` accepts a borrowed
 Android `AInputEvent` while it is valid. The host can call it synchronously
 from its Android input thread; the library copies key data into a bounded
 queue and delivers it before the next ImGui frame. Motion events are converted
@@ -57,16 +57,16 @@ forwarding to the original `eglSwapBuffers`.
 The explicit overlay functions remain available:
 
 ```c
-int32_t cheat_library_rs_initialize_imgui_overlay(float density);
-int32_t cheat_library_rs_render_imgui_overlay(int32_t width, int32_t height);
-int32_t cheat_library_rs_shutdown_imgui_overlay(void);
+int32_t cognac_initialize_imgui_overlay(float density);
+int32_t cognac_render_imgui_overlay(int32_t width, int32_t height);
+int32_t cognac_shutdown_imgui_overlay(void);
 ```
 
 Call them on the EGL render thread with the right context current. The library
 attempts to install the EGL swap hook on load; do not also call
-`cheat_library_rs_render_imgui_overlay()` for every hooked swap, or the same
+`cognac_render_imgui_overlay()` for every hooked swap, or the same
 context may be framed twice. Shutting down only the overlay does not disable
-automatic hook-driven initialization; use `cheat_library_rs_shutdown()` to
+automatic hook-driven initialization; use `cognac_shutdown()` to
 deactivate integration callbacks.
 
 ## Forwarding touch
@@ -75,10 +75,10 @@ The library does not acquire application input or install an input hook.
 Translate the app's input event into the C structures and forward it:
 
 ```c
-CheatLibraryRsTouchPoint points[] = {{4, 160.0f, 280.0f}};
+cognac_touch_point points[] = {{4, 160.0f, 280.0f}};
 
-int32_t result = cheat_library_rs_touch_event(
-    CHEAT_LIBRARY_RS_ACTION_MOVE,
+int32_t result = cognac_touch_event(
+    cognac_action_move,
     4, 160.0f, 280.0f,
     points, sizeof(points) / sizeof(points[0]));
 ```
@@ -104,7 +104,7 @@ classes are required by this library's C ABI.
 
 ## Soft-keyboard visibility
 
-Poll `cheat_library_rs_wants_text_input()` from the Android UI thread. It
+Poll `cognac_wants_text_input()` from the Android UI thread. It
 reports the most recently rendered ImGui frame's text-input request; use the
 host's focused View with `InputMethodManager` to show or hide the keyboard.
 Retry when the View has not gained focus or a visibility request is rejected.
@@ -121,10 +121,10 @@ from the UI thread, and queues delivery on the ImGui render thread:
 ```cpp
 const jchar* chars = env->GetStringChars(text, nullptr);
 if (chars == nullptr) {
-    return CHEAT_LIBRARY_RS_ERROR_OPERATION_FAILED;
+    return cognac_status_error_operation_failed;
 }
 const jsize length = env->GetStringLength(text);
-int32_t result = cheat_library_rs_queue_committed_text_utf16(
+int32_t result = cognac_queue_committed_text_utf16(
     reinterpret_cast<const uint16_t*>(chars), static_cast<size_t>(length));
 env->ReleaseStringChars(text, chars);
 ```

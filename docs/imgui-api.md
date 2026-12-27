@@ -50,7 +50,7 @@ integration outside the reusable widget API.
   context-owned pointers across threads.
 - `Ui::wants_text_input()` exposes Dear ImGui's current text-input request.
   The most recently rendered frame's request is also cached for host polling
-  via `cheat_library_rs_wants_text_input()`. Android hosts manage the IME on
+  via `cognac_wants_text_input()`. Android hosts manage the IME on
   their UI thread using their focused View; the library does not infer a View
   from an application Context or toggle the keyboard from the render thread.
   The NDK adapter forwards keys, not Unicode text. Hosts can queue committed
