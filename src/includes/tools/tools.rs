@@ -151,15 +151,17 @@ pub fn try_hook(
 
 pub fn read(addr: *const std::ffi::c_void, buffer: &mut [u8]) -> bool {
     unsafe {
-        std::ptr::copy_nonoverlapping(addr as *const u8, buffer.as_mut_ptr(), buffer.len());
-        true
+        crate::includes::kittymemory::mem_read(
+            buffer.as_mut_ptr().cast(),
+            addr,
+            buffer.len(),
+        )
     }
 }
 
 pub fn write(addr: *mut std::ffi::c_void, buffer: &[u8]) -> bool {
     unsafe {
-        std::ptr::copy_nonoverlapping(buffer.as_ptr(), addr as *mut u8, buffer.len());
-        true
+        crate::includes::kittymemory::mem_write(addr, buffer.as_ptr().cast(), buffer.len())
     }
 }
 
@@ -495,6 +497,22 @@ mod tests {
     fn test_calc_md5() {
         let hash = calc_md5("Hello, World!");
         assert_eq!(hash, "65a8e27d8879283831b664bd8b7f0ad4");
+    }
+
+    #[test]
+    fn read_write_validate_ranges_and_copy_memory() {
+        let mut memory = [0u8; 3];
+        let expected = [1, 2, 3];
+        assert!(write(memory.as_mut_ptr().cast(), &expected));
+
+        let mut actual = [0u8; 3];
+        assert!(read(memory.as_ptr().cast(), &mut actual));
+        assert_eq!(actual, expected);
+
+        assert!(!read(std::ptr::null(), &mut actual));
+        assert!(!read(memory.as_ptr().cast(), &mut []));
+        assert!(!write(std::ptr::null_mut(), &expected));
+        assert!(!write(memory.as_mut_ptr().cast(), &[]));
     }
 
     #[cfg(all(feature = "host-tests", not(target_os = "android")))]
