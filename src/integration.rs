@@ -5,7 +5,9 @@ mod android_egl;
 
 use crate::imgui_api::platform::android::{TouchEvent, TouchPoint};
 use crate::includes::tools::obfuscation::obfstr;
-pub(crate) use android_egl::EglSnapshot;
+pub(crate) use android_egl::{
+    invalidate_surface_dimensions, resolve_surface_dimensions, EglDimensions, EglSnapshot,
+};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::c_void;

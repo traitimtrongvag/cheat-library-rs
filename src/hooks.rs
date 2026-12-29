@@ -10,6 +10,7 @@ use crate::imgui_api::platform::android::TouchEvent;
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 use crate::includes::dobby::{DobbyDestroy, RT_SUCCESS};
 use crate::includes::tools::obfuscation::obfstr;
+use crate::integration::{EglDimensions, EglSnapshot};
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -116,10 +117,18 @@ extern "C" fn hooked_egl_swap_buffers(display: *mut c_void, surface: *mut c_void
     }
     let orig: EglSwapBuffersFn = unsafe { std::mem::transmute(original) };
     crate::includes::il2cpp_sdk::notify_first_render_frame();
-    let w = SURFACE_WIDTH.load(Ordering::Acquire);
-    let h = SURFACE_HEIGHT.load(Ordering::Acquire);
-    if w > 0 && h > 0 {
-        render_from_egl_swap_buffers(display, surface, w, h);
+    let platform = EglSnapshot::current();
+    if !platform.is_render_ready() || !platform.matches_swap_buffers(display, surface) {
+        crate::integration::invalidate_surface_dimensions();
+    } else {
+        let fallback = EglDimensions::new(
+            SURFACE_WIDTH.load(Ordering::Acquire),
+            SURFACE_HEIGHT.load(Ordering::Acquire),
+        );
+        if let Some(dimensions) = crate::integration::resolve_surface_dimensions(platform, fallback)
+        {
+            render_from_egl_swap_buffers(display, surface, dimensions.width, dimensions.height);
+        }
     }
     unsafe { orig(display, surface) }
 }
