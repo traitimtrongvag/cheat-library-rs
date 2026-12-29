@@ -50,9 +50,13 @@ integration outside the reusable widget API.
   context-owned pointers across threads.
 - `Ui::wants_text_input()` exposes Dear ImGui's current text-input request.
   The most recently rendered frame's request is also cached for host polling
-  via `cognac_wants_text_input()`. Android hosts manage the IME on
-  their UI thread using their focused View; the library does not infer a View
-  from an application Context or toggle the keyboard from the render thread.
+  via `cognac_wants_text_input()`. The C ABI can also notify a registered
+  visibility callback on request transitions. Callbacks are serialized on the
+  thread draining pending transitions and may run on frame, EGL-hook, or
+  lifecycle callers. They must enqueue UI work and reread the current request
+  with `cognac_wants_text_input()` on Android's UI thread before using the
+  host's focused View. Cognac does not infer a View from an application
+  Context or call the IME itself.
   The NDK adapter forwards keys, not Unicode text. Hosts can queue committed
   IME text with `platform::android::queue_committed_text`; composing text and
   IME edit commands are not bridged.

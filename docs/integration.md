@@ -19,13 +19,22 @@ is in the background.
 so it can use the application context. Clipboard reads and writes use Android's
 primary-clip APIs. No Android permissions are added by these helpers.
 
-The library does not control the soft keyboard from the render thread.
-`cognac_wants_text_input()` returns the request published by the most
-recently rendered ImGui frame. Android hosts should poll it on the UI thread
-and show or hide the IME using the host's actual focused `View` and its window
-token. Retry when the View is not focused or attached, or the IME operation is
-not accepted; an application `Context` alone is not sufficient. Rust hosts can
-read the same cached state through `imgui_api::wants_text_input()`.
+The library does not call the soft keyboard from the render thread.
+`cognac_set_soft_keyboard_visibility_callback()` can notify the host when
+ImGui's request changes. Callbacks are serialized on the thread draining pending
+transitions; this may be a frame, EGL-hook, or lifecycle caller. They must enqueue
+the show/hide operation on Android's UI thread using the host's focused `View`
+and window token. Treat each boolean as a change notification and reread
+`cognac_wants_text_input()` on the UI thread when processing it, so a delayed
+task cannot apply a stale request. Registration returns the current requested
+state; apply it synchronously on the UI thread before processing queued UI
+updates. Keep callback code loaded while registered or potentially in flight.
+A false transition is emitted when the ImGui context is reset or shut down, or
+the swap hook detects that no EGL render context is current.
+Retry when the View is not focused or attached, or the IME operation is not
+accepted; an application `Context` alone is not sufficient.
+`cognac_wants_text_input()` and Rust's `imgui_api::wants_text_input()` remain
+available for polling.
 
 The NDK backend forwards key and modifier events; NDK keycodes are not treated
 as Unicode. Rust callers can forward a borrowed event through

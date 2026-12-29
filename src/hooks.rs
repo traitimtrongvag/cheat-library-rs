@@ -118,7 +118,10 @@ extern "C" fn hooked_egl_swap_buffers(display: *mut c_void, surface: *mut c_void
     let orig: EglSwapBuffersFn = unsafe { std::mem::transmute(original) };
     crate::includes::il2cpp_sdk::notify_first_render_frame();
     let platform = EglSnapshot::current();
-    if !platform.is_render_ready() || !platform.matches_swap_buffers(display, surface) {
+    if !platform.is_render_ready() {
+        crate::imgui_api::frame::clear_text_input_request();
+        crate::integration::invalidate_surface_dimensions();
+    } else if !platform.matches_swap_buffers(display, surface) {
         crate::integration::invalidate_surface_dimensions();
     } else {
         let fallback = EglDimensions::new(

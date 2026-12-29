@@ -104,12 +104,20 @@ classes are required by this library's C ABI.
 
 ## Soft-keyboard visibility
 
-Poll `cognac_wants_text_input()` from the Android UI thread. It
-reports the most recently rendered ImGui frame's text-input request; use the
-host's focused View with `InputMethodManager` to show or hide the keyboard.
-Retry when the View has not gained focus or a visibility request is rejected.
-The native library intentionally does not try to find a View or operate the
-IME from its render thread.
+Register `cognac_set_soft_keyboard_visibility_callback()` to receive visibility
+transitions. Callbacks are serialized on the thread draining pending
+transitions; this may be a frame, EGL-hook, or lifecycle caller, and isn't
+guaranteed to be the thread which generated each transition. Treat the boolean
+as a change notification: enqueue a UI reconciliation and reread
+`cognac_wants_text_input()` there before using the host's focused View with
+`InputMethodManager`. The callback is sent only when ImGui's request changes;
+the current request is returned when registering. A transition back to false is
+sent when the overlay shuts down, its ImGui context is reset, or the swap hook
+detects that no EGL render context is current. Hosts should retry if the View
+is not ready or a visibility request is rejected. Cognac does not infer a View
+or call the IME itself. Register from the UI thread and apply the returned
+initial state before processing queued UI updates. Keep callback code loaded
+while registered or potentially in flight.
 
 ## Forwarding committed IME text
 
