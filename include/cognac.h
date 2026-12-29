@@ -71,13 +71,28 @@ int32_t cognac_initialize_imgui_overlay(float density);
 int32_t cognac_render_imgui_overlay(int32_t width, int32_t height);
 int32_t cognac_shutdown_imgui_overlay(void);
 
+typedef void (*cognac_soft_keyboard_visibility_callback)(bool visible);
+
 /*
  * Returns whether the most recently rendered ImGui frame requests text input.
- * Android hosts should poll this on the UI thread, then show/hide the IME using
+ * Android hosts may poll this on the UI thread and show/hide the IME using
  * their actual focused View. Retry when the View is not ready or the IME
- * operation is rejected; this library does not toggle the keyboard itself.
+ * operation is rejected; this library does not call the IME itself.
  */
 int32_t cognac_wants_text_input(void);
+
+/*
+ * Registers for text-input visibility transitions. Callbacks run serially on
+ * whichever thread drains pending transitions; this may be a frame, EGL-hook,
+ * or lifecycle caller. Treat `visible` as a notification: enqueue UI work and
+ * reread cognac_wants_text_input() on the UI thread before applying visibility.
+ * Callbacks must return promptly and must not throw or unwind across the C ABI.
+ * Returns the initial requested visibility; apply it on the UI thread before
+ * processing queued UI updates. Keep callback code loaded while registered or
+ * potentially in flight. Pass NULL to unregister.
+ */
+int32_t cognac_set_soft_keyboard_visibility_callback(
+    cognac_soft_keyboard_visibility_callback callback);
 
 /*
  * Copy one borrowed Android NDK key or touch event into the ImGui input queue.

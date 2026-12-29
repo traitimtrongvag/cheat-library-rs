@@ -245,6 +245,25 @@ pub extern "C" fn cognac_wants_text_input() -> i32 {
     i32::from(crate::imgui_api::frame::wants_text_input())
 }
 
+/// Registers a callback for ImGui text-input visibility transitions.
+///
+/// Callbacks run serially on whichever thread drains pending transitions; this
+/// may be a frame, EGL-hook, or lifecycle caller. Android hosts must enqueue UI
+/// work and reread `wants_text_input()` on the UI thread before applying
+/// visibility changes. Callbacks must return promptly and must not unwind
+/// across the C ABI. Returns the initial requested visibility; apply it on the
+/// UI thread before processing queued UI updates. Keep callback code loaded
+/// while registered or potentially in flight.
+#[cfg_attr(
+    not(all(feature = "host-tests", not(target_os = "android"))),
+    no_mangle
+)]
+pub extern "C" fn cognac_set_soft_keyboard_visibility_callback(
+    callback: Option<extern "C" fn(bool)>,
+) -> i32 {
+    i32::from(crate::imgui_api::frame::set_text_input_callback(callback))
+}
+
 /// Copies a borrowed Android NDK key or touch event into the render-thread
 /// input queue. It is safe to call synchronously from Android's input thread;
 /// events are delivered to ImGui before the next `NewFrame`.
