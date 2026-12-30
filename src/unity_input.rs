@@ -489,4 +489,37 @@ mod tests {
             Some(UnityTouchEvent::Down(second))
         );
     }
+
+    #[test]
+    fn changed_finger_during_motion_drains_until_all_touches_end() {
+        let first = TouchPoint::new(5, 10.0, 20.0);
+        let second = TouchPoint::new(7, 11.0, 21.0);
+
+        for phase in [TOUCH_PHASE_MOVED, TOUCH_PHASE_STATIONARY] {
+            let mut tracker = UnityTouchTracker::new();
+            assert_eq!(
+                tracker.process(TOUCH_PHASE_BEGAN, first),
+                Some(UnityTouchEvent::Down(first))
+            );
+            tracker.last_captured = true;
+
+            assert_eq!(
+                tracker.process(phase, second),
+                Some(UnityTouchEvent::Cancel)
+            );
+            assert!(tracker.draining);
+            assert!(tracker.last_captured);
+            assert_eq!(tracker.process(TOUCH_PHASE_BEGAN, second), None);
+            assert_eq!(tracker.process(TOUCH_PHASE_MOVED, second), None);
+            assert!(tracker.last_captured);
+
+            assert_eq!(tracker.cancel(), None);
+            assert!(!tracker.draining);
+            assert!(!tracker.last_captured);
+            assert_eq!(
+                tracker.process(TOUCH_PHASE_BEGAN, second),
+                Some(UnityTouchEvent::Down(second))
+            );
+        }
+    }
 }
