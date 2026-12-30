@@ -436,7 +436,18 @@ fn il2cpp_base_for_library(libname: &str) -> usize {
     base
 }
 
+#[cfg(all(target_os = "android", target_arch = "aarch64"))]
+fn mapping_address(address: usize) -> usize {
+    address & 0x00ff_ffff_ffff_ffff
+}
+
+#[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
+fn mapping_address(address: usize) -> usize {
+    address
+}
+
 fn mapping_end(address: usize, permission: u8) -> Option<usize> {
+    let address = mapping_address(address);
     let permission_index = match permission {
         b'r' => 0,
         b'w' => 1,
@@ -477,6 +488,7 @@ fn mapping_end(address: usize, permission: u8) -> Option<usize> {
 }
 
 fn mapping_contains_range(address: usize, length: usize, permission: u8) -> bool {
+    let address = mapping_address(address);
     let Some(end) = address.checked_add(length) else {
         return false;
     };
@@ -567,11 +579,12 @@ pub fn attach(libname: &str) -> Result<(), i32> {
     }
 }
 
-/// Waits for startup signals without calling IL2CPP APIs.
+/// Waits for startup signals before resolving and querying IL2CPP APIs.
 ///
 /// Runtime symbols are resolved after either `il2cpp_init` returns and a
 /// three-second grace period elapses, or the first EGL frame follows five
-/// seconds since the library was first observed.
+/// seconds since the library was first observed. Once attached, the domain
+/// getter is queried until it returns a non-null domain.
 pub fn attach_wait(
     libname: &str,
     max_attempts: usize,
@@ -611,18 +624,21 @@ pub fn attach_wait(
             }
         }
 
-        let ready = is_runtime_ready(libname);
-        if library_seen && ready {
+        let startup_ready =
+            is_runtime_startup_safe(libname) && IL2CPP_FIRST_FRAME_SEEN.load(Ordering::Acquire);
+        if library_seen && startup_ready {
             if let Err(error) = attach_runtime(libname) {
                 *LAST_ATTACH_ERROR
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error.to_string());
                 return Err(error);
             }
-            *LAST_ATTACH_ERROR
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-            return Ok(());
+            if is_runtime_ready(libname) {
+                *LAST_ATTACH_ERROR
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                return Ok(());
+            }
         }
 
         if attempt + 1 < attempts {
@@ -683,11 +699,17 @@ fn is_runtime_startup_safe(libname: &str) -> bool {
 }
 
 fn is_runtime_ready(libname: &str) -> bool {
-    is_runtime_startup_safe(libname) && IL2CPP_FIRST_FRAME_SEEN.load(Ordering::Acquire)
+    if !is_runtime_startup_safe(libname) || !IL2CPP_FIRST_FRAME_SEEN.load(Ordering::Acquire) {
+        return false;
+    }
+    let Some(runtime) = IL2CPP_RUNTIME.get() else {
+        return false;
+    };
+    !unsafe { (runtime.domain_get)() }.is_null()
 }
 
-/// Checks only process mappings and the post-return `il2cpp_init` signal.
-/// It also waits for the first EGL frame. It never calls an IL2CPP API.
+/// Checks startup signals, the first EGL frame, and whether the attached
+/// runtime currently exposes a non-null domain.
 pub fn is_il2cpp_ready() -> bool {
     with_obfstr!("libil2cpp.so", |library_name| {
         is_runtime_ready(library_name)

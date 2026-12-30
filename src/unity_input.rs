@@ -11,7 +11,6 @@ use std::sync::{Mutex, MutexGuard};
 
 const INPUT_NAMESPACE: &str = "UnityEngine";
 const INPUT_CLASS: &str = "Input";
-const INPUT_SYSTEM_NAMESPACE: &str = "UnityEngine.InputSystem";
 
 const TOUCH_PHASE_BEGAN: i32 = 0;
 const TOUCH_PHASE_MOVED: i32 = 1;
@@ -177,6 +176,7 @@ pub(crate) fn initialize() {
     let Some(input_image) = find_input_image() else {
         return;
     };
+
     let touch_count = resolve_method(&input_image, "get_touchCount", 0);
     let mouse_button = resolve_method(&input_image, "GetMouseButton", 1);
     let get_touch = resolve_method(&input_image, "GetTouch", 1);
@@ -187,7 +187,6 @@ pub(crate) fn initialize() {
         "GetTouch",
         1,
     );
-
     if let Some(address) =
         mouse_button.filter(|_| ORIGINAL_GET_MOUSE_BUTTON.load(Ordering::Acquire).is_null())
     {
@@ -253,15 +252,6 @@ fn find_input_image() -> Option<String> {
         return Some(image);
     }
 
-    for image in &images {
-        for class_name in ["InputSystem", "Touchscreen"] {
-            if sdk::get_class_if_exists(image, INPUT_SYSTEM_NAMESPACE, class_name).is_none() {
-                continue;
-            }
-            let _ = sdk::get_class_method_signatures(image, INPUT_SYSTEM_NAMESPACE, class_name);
-        }
-    }
-
     None
 }
 
@@ -310,9 +300,10 @@ unsafe extern "C" fn hooked_get_touch_count(method_info: *const c_void) -> i32 {
     }
     let original: GetTouchCountFn = unsafe { std::mem::transmute(original) };
     let count = unsafe { original(method_info) };
+    let wants_capture = crate::imgui_api::unity_input_wants_capture_mouse();
     if count <= 0 {
         cancel_unity_touch();
-        return count;
+        return if wants_capture { 0 } else { count };
     }
 
     let touch_method = GET_TOUCH_METHOD.load(Ordering::Acquire);
@@ -323,21 +314,22 @@ unsafe extern "C" fn hooked_get_touch_count(method_info: *const c_void) -> i32 {
             obfstr!("[unity-input] GetTouch method or metadata is unavailable")
         );
         cancel_unity_touch();
-        return count;
+        return if wants_capture { 0 } else { count };
     }
     let get_touch: GetTouchFn = unsafe { std::mem::transmute(touch_method) };
     let touch = unsafe { get_touch(0, touch_method_info) };
     let height = crate::hooks::surface_height();
     if height <= 0 {
         cancel_unity_touch();
-        return count;
+        return if wants_capture { 0 } else { count };
     }
     let point = TouchPoint::new(
         touch.finger_id,
         touch.position[0],
         height as f32 - touch.position[1],
     );
-    if process_unity_touch(touch.phase, point) {
+    let processed = process_unity_touch(touch.phase, point);
+    if processed || wants_capture {
         0
     } else {
         count
@@ -346,7 +338,8 @@ unsafe extern "C" fn hooked_get_touch_count(method_info: *const c_void) -> i32 {
 
 fn process_unity_touch(phase: i32, point: TouchPoint) -> bool {
     let mut tracker = lock_touch_tracker();
-    let Some(event) = tracker.process(phase, point) else {
+    let event = tracker.process(phase, point);
+    let Some(event) = event else {
         return tracker.last_captured;
     };
     match queue_unity_touch_event(event) {
@@ -386,7 +379,9 @@ fn cancel_unity_touch() {
 
 fn queue_unity_touch_event(event: UnityTouchEvent) -> Result<bool, String> {
     match event {
-        UnityTouchEvent::Down(point) => crate::hooks::queue_touch_event(TouchEvent::Down(point)),
+        UnityTouchEvent::Down(point) => {
+            crate::hooks::queue_touch_event(TouchEvent::Down(point))
+        }
         UnityTouchEvent::Move(point) => {
             crate::hooks::queue_touch_event(TouchEvent::Move(std::slice::from_ref(&point)))
         }
@@ -434,11 +429,11 @@ fn load_original(original: &AtomicPtr<c_void>) -> *mut c_void {
     if !function.is_null() {
         return function;
     }
-    // Dobby may enter the replacement just before the trampoline is published.
     let _install_guard = HOOK_INSTALL_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    original.load(Ordering::Acquire)
+    let function = original.load(Ordering::Acquire);
+    function
 }
 
 #[cfg(test)]
@@ -450,35 +445,53 @@ mod tests {
     use crate::imgui_api::platform::android::TouchPoint;
 
     #[test]
-    fn unity_touch_events_are_deduplicated_and_terminal_phases_release() {
+    fn repeated_began_is_deduplicated_and_drag_updates_are_forwarded() {
         let mut tracker = UnityTouchTracker::new();
-        let point = TouchPoint::new(5, 10.0, 20.0);
+        let down = TouchPoint::new(5, 10.0, 20.0);
+        let moved = TouchPoint::new(5, 18.0, 24.0);
 
         assert_eq!(
-            tracker.process(TOUCH_PHASE_BEGAN, point),
-            Some(UnityTouchEvent::Down(point))
+            tracker.process(TOUCH_PHASE_BEGAN, down),
+            Some(UnityTouchEvent::Down(down))
         );
-        assert_eq!(tracker.process(TOUCH_PHASE_BEGAN, point), None);
+        assert_eq!(tracker.process(TOUCH_PHASE_BEGAN, down), None);
         assert_eq!(
-            tracker.process(TOUCH_PHASE_CANCELED, point),
+            tracker.process(TOUCH_PHASE_MOVED, moved),
+            Some(UnityTouchEvent::Move(moved))
+        );
+        assert_eq!(
+            tracker.process(TOUCH_PHASE_STATIONARY, moved),
+            Some(UnityTouchEvent::Move(moved))
+        );
+        assert_eq!(
+            tracker.process(TOUCH_PHASE_ENDED, moved),
+            Some(UnityTouchEvent::Up(moved))
+        );
+        assert_eq!(tracker.process(TOUCH_PHASE_ENDED, moved), None);
+    }
+
+    #[test]
+    fn canceled_touch_releases_capture_and_allows_next_touch() {
+        let mut tracker = UnityTouchTracker::new();
+        let first = TouchPoint::new(5, 10.0, 20.0);
+        let second = TouchPoint::new(7, 30.0, 40.0);
+
+        assert_eq!(
+            tracker.process(TOUCH_PHASE_BEGAN, first),
+            Some(UnityTouchEvent::Down(first))
+        );
+        assert_eq!(
+            tracker.process(TOUCH_PHASE_CANCELED, first),
             Some(UnityTouchEvent::Cancel)
         );
         assert_eq!(
-            tracker.process(TOUCH_PHASE_CANCELED, TouchPoint::new(5, 12.0, 22.0)),
-            None
-        );
-        assert_eq!(
-            tracker.process(TOUCH_PHASE_BEGAN, point),
-            Some(UnityTouchEvent::Down(point))
-        );
-        assert_eq!(
-            tracker.process(TOUCH_PHASE_ENDED, point),
-            Some(UnityTouchEvent::Up(point))
+            tracker.process(TOUCH_PHASE_BEGAN, second),
+            Some(UnityTouchEvent::Down(second))
         );
     }
 
     #[test]
-    fn changed_finger_during_motion_preserves_owner_until_touches_end() {
+    fn changed_finger_during_motion_drains_until_all_touches_end() {
         let first = TouchPoint::new(5, 10.0, 20.0);
         let second = TouchPoint::new(7, 11.0, 21.0);
 
