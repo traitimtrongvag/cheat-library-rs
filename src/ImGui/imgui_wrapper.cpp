@@ -565,12 +565,35 @@ extern "C" bool ImGui_SetNextWindowPosPivot(
     return true;
 }
 
+extern "C" bool ImGui_SetCurrentWindowPos(float x, float y) {
+    if (ImGui::GetCurrentContext() == nullptr || !g_frame_active ||
+        !std::isfinite(x) || !std::isfinite(y)) {
+        return false;
+    }
+    ImGui::SetWindowPos(ImVec2(x, y), ImGuiCond_Always);
+    return true;
+}
+
 extern "C" bool ImGui_SetNextWindowSize(float width, float height, int condition) {
     if (ImGui::GetCurrentContext() == nullptr || !g_frame_active ||
         !std::isfinite(width) || !std::isfinite(height) || width < 0.0f || height < 0.0f) {
         return false;
     }
     ImGui::SetNextWindowSize(ImVec2(width, height), static_cast<ImGuiCond>(condition));
+    return true;
+}
+
+extern "C" bool ImGui_SetNextWindowSizeConstraints(
+    float min_width, float min_height, float max_width, float max_height) {
+    if (ImGui::GetCurrentContext() == nullptr || !g_frame_active ||
+        !std::isfinite(min_width) || !std::isfinite(min_height) ||
+        !std::isfinite(max_width) || !std::isfinite(max_height) ||
+        min_width < 0.0f || min_height < 0.0f ||
+        max_width < min_width || max_height < min_height) {
+        return false;
+    }
+    ImGui::SetNextWindowSizeConstraints(
+        ImVec2(min_width, min_height), ImVec2(max_width, max_height));
     return true;
 }
 

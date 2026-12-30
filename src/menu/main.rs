@@ -176,6 +176,7 @@ fn draw_tab_contents(
                 2,
                 IMGUI_TABLE_BORDERS_INNER_V,
                 |ui| {
+                    ui.table_next_column()?;
                     let _ = ui.checkbox(obfstr!("Example 1"), &mut state.examples[0])?;
                     ui.table_next_column()?;
                     let _ = ui.checkbox(obfstr!("Example 2"), &mut state.examples[1])?;
@@ -190,6 +191,7 @@ fn draw_tab_contents(
                 2,
                 IMGUI_TABLE_BORDERS_INNER_V,
                 |ui| {
+                    ui.table_next_column()?;
                     let _ = ui.checkbox(obfstr!("Example 3"), &mut state.examples[2])?;
                     ui.table_next_column()?;
                     let _ = ui.checkbox(obfstr!("Example 4"), &mut state.examples[3])?;
@@ -204,6 +206,7 @@ fn draw_tab_contents(
                 2,
                 IMGUI_TABLE_BORDERS_INNER_V,
                 |ui| {
+                    ui.table_next_column()?;
                     let _ = ui.checkbox(obfstr!("Example 5"), &mut state.examples[4])?;
                     ui.table_next_column()?;
                     let _ = ui.checkbox(obfstr!("Example 6"), &mut state.examples[5])?;
@@ -218,6 +221,7 @@ fn draw_tab_contents(
                 2,
                 IMGUI_TABLE_BORDERS_INNER_V,
                 |ui| {
+                    ui.table_next_column()?;
                     let _ = ui.checkbox(obfstr!("Example 7"), &mut state.examples[6])?;
                     ui.table_next_column()?;
                     let _ = ui.checkbox(obfstr!("Example 8"), &mut state.examples[7])?;
@@ -232,6 +236,7 @@ fn draw_tab_contents(
                 2,
                 IMGUI_TABLE_BORDERS_INNER_V,
                 |ui| {
+                    ui.table_next_column()?;
                     let _ = ui.checkbox(obfstr!("Example 9"), &mut state.examples[8])?;
                     ui.table_next_column()?;
                     let _ = ui.checkbox(obfstr!("Example 10"), &mut state.examples[9])?;
