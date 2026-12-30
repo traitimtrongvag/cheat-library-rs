@@ -3,6 +3,7 @@
 pub mod offsets;
 
 #[cfg(all(target_arch = "aarch64", not(feature = "host-tests")))]
+#[allow(dead_code, unused_mut)]
 mod and64inlinehook;
 mod c_api;
 mod config;

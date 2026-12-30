@@ -62,9 +62,6 @@ impl EglSnapshot {
         !self.context.is_null() && self.display == other.display && self.context == other.context
     }
 
-    pub(crate) fn surfaces_changed(self, other: Self) -> bool {
-        self.draw_surface != other.draw_surface || self.read_surface != other.read_surface
-    }
 }
 
 impl Default for EglSnapshot {
@@ -288,7 +285,6 @@ mod tests {
         };
 
         assert!(first.same_context(next_surface));
-        assert!(first.surfaces_changed(next_surface));
         assert!(!first.same_context(next_context));
     }
 

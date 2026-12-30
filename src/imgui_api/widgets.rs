@@ -28,7 +28,7 @@ pub fn try_button(label: &str) -> Result<bool, UiError> {
 }
 
 pub fn button(label: &str) -> bool {
-    legacy_widget("button", try_button(label))
+    legacy_widget(try_button(label))
 }
 
 pub fn try_button_size(label: &str, width: f32, height: f32) -> Result<bool, UiError> {
@@ -41,7 +41,7 @@ pub fn try_button_size(label: &str, width: f32, height: f32) -> Result<bool, UiE
 }
 
 pub fn button_size(label: &str, width: f32, height: f32) -> bool {
-    legacy_widget("button", try_button_size(label, width, height))
+    legacy_widget(try_button_size(label, width, height))
 }
 
 pub fn try_checkbox(label: &str, value: &mut bool) -> Result<bool, UiError> {
@@ -51,7 +51,7 @@ pub fn try_checkbox(label: &str, value: &mut bool) -> Result<bool, UiError> {
 }
 
 pub fn checkbox(label: &str, value: &mut bool) -> bool {
-    legacy_widget("checkbox", try_checkbox(label, value))
+    legacy_widget(try_checkbox(label, value))
 }
 
 pub fn try_slider_int(label: &str, value: &mut i32, min: i32, max: i32) -> Result<bool, UiError> {
@@ -64,7 +64,7 @@ pub fn try_slider_int(label: &str, value: &mut i32, min: i32, max: i32) -> Resul
 }
 
 pub fn slider_int(label: &str, value: &mut i32, min: i32, max: i32) -> bool {
-    legacy_widget("integer slider", try_slider_int(label, value, min, max))
+    legacy_widget(try_slider_int(label, value, min, max))
 }
 
 pub fn try_slider_float(label: &str, value: &mut f32, min: f32, max: f32) -> Result<bool, UiError> {
@@ -77,7 +77,7 @@ pub fn try_slider_float(label: &str, value: &mut f32, min: f32, max: f32) -> Res
 }
 
 pub fn slider_float(label: &str, value: &mut f32, min: f32, max: f32) -> bool {
-    legacy_widget("float slider", try_slider_float(label, value, min, max))
+    legacy_widget(try_slider_float(label, value, min, max))
 }
 
 pub fn try_input_text(label: &str, buffer: &mut [u8], flags: i32) -> Result<bool, UiError> {
@@ -97,7 +97,7 @@ pub fn try_input_text(label: &str, buffer: &mut [u8], flags: i32) -> Result<bool
 }
 
 pub fn input_text(label: &str, buffer: &mut [u8], flags: i32) -> bool {
-    legacy_widget("input text", try_input_text(label, buffer, flags))
+    legacy_widget(try_input_text(label, buffer, flags))
 }
 
 pub fn get_framerate() -> f32 {
@@ -107,7 +107,7 @@ pub fn get_framerate() -> f32 {
     unsafe { ffi::ImGui_GetFramerate() }
 }
 
-fn legacy_widget(name: &str, result: Result<bool, UiError>) -> bool {
+fn legacy_widget(result: Result<bool, UiError>) -> bool {
     match result {
         Ok(changed) => changed,
         Err(_) => false,

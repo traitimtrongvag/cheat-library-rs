@@ -3,7 +3,9 @@
 //! without calling ImGui from the intercepted game-thread methods.
 #![allow(non_camel_case_types, non_snake_case)]
 
+#[allow(unused_imports)]
 pub use crate::offsets;
+#[allow(unused_imports)]
 pub use crate::offsets::*;
 
 use crate::imgui_api::platform::android::TouchEvent;

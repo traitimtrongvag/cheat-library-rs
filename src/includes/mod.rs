@@ -22,6 +22,7 @@ pub use crate::includes::tools::base64::{
     base64_decode, base64_encode, base64_encode_mime, base64_encode_pem, base64_encode_string,
 };
 pub use crate::includes::tools::file_wrapper::FileWrapper;
+#[allow(deprecated)]
 pub use crate::includes::tools::jni_stuff::{
     get_android_build_info, get_android_package_info, get_clipboard, get_env, get_global_context,
     hide_soft_keyboard_input, init_jvm, open_url, show_soft_keyboard_input, with_env,
