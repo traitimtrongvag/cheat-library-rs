@@ -96,6 +96,15 @@ pub fn add_font_awesome_7_solid(pixel_size: f32, merge: bool) -> Result<FontId, 
     )
 }
 
+pub fn add_font_awesome_7_brands(pixel_size: f32, merge: bool) -> Result<FontId, FontError> {
+    add_font_from_memory(
+        assets::FA7_BRANDS,
+        pixel_size,
+        merge,
+        icons::fa7::BRANDS_GLYPH_RANGES,
+    )
+}
+
 fn make_font_id(id: i32) -> Result<FontId, FontError> {
     if id < 0 {
         Err(FontError::NativeFailure)
