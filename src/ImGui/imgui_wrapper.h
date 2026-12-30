@@ -50,7 +50,10 @@ void ImGui_SameLineAt(float offset_from_start_x, float spacing);
 void ImGui_Spacing();
 bool ImGui_SetNextWindowPos(float x, float y, int condition);
 bool ImGui_SetNextWindowPosPivot(float x, float y, int condition, float pivot_x, float pivot_y);
+bool ImGui_SetCurrentWindowPos(float x, float y);
 bool ImGui_SetNextWindowSize(float width, float height, int condition);
+bool ImGui_SetNextWindowSizeConstraints(float min_width, float min_height,
+                                        float max_width, float max_height);
 bool ImGui_SetNextWindowBgAlpha(float alpha);
 bool ImGui_GetCurrentWindowBounds(float* x, float* y, float* width, float* height);
 bool ImGui_SetCursorPos(float x, float y);

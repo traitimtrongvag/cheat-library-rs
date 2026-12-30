@@ -239,6 +239,48 @@ impl Ui<'_> {
         Ok(())
     }
 
+    pub(crate) fn set_current_window_position(
+        &mut self,
+        x: f32,
+        y: f32,
+    ) -> Result<(), UiError> {
+        self.ensure_active()?;
+        if !x.is_finite() || !y.is_finite() {
+            return Err(UiError::InvalidArgument);
+        }
+        if !unsafe { ffi::ImGui_SetCurrentWindowPos(x, y) } {
+            return Err(UiError::NativeFailure);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_next_size_constraints(
+        &mut self,
+        min_width: f32,
+        min_height: f32,
+        max_width: f32,
+        max_height: f32,
+    ) -> Result<(), UiError> {
+        self.ensure_active()?;
+        if !min_width.is_finite()
+            || !min_height.is_finite()
+            || !max_width.is_finite()
+            || !max_height.is_finite()
+            || min_width < 0.0
+            || min_height < 0.0
+            || max_width < min_width
+            || max_height < min_height
+        {
+            return Err(UiError::InvalidArgument);
+        }
+        if !unsafe {
+            ffi::ImGui_SetNextWindowSizeConstraints(min_width, min_height, max_width, max_height)
+        } {
+            return Err(UiError::NativeFailure);
+        }
+        Ok(())
+    }
+
     pub fn set_next_background_alpha(&mut self, alpha: f32) -> Result<(), UiError> {
         self.ensure_active()?;
         if !alpha.is_finite() || !(0.0..=1.0).contains(&alpha) {
