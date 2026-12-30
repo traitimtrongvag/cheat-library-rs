@@ -21,9 +21,9 @@ pub mod window;
 
 pub use context::{setup_imgui, shutdown_imgui, try_setup_imgui, Context, ImGuiInitError};
 pub use font::{
-    add_font_awesome_7_solid, add_font_from_memory, add_noto_mono_font, pop_font, push_font,
-    rebuild_font_atlas, register_default_fonts, set_font_global_scale, try_pop_font, FontError,
-    FontId,
+    add_font_awesome_7_brands, add_font_awesome_7_solid, add_font_from_memory, add_noto_mono_font,
+    pop_font, push_font, rebuild_font_atlas, register_default_fonts, set_font_global_scale,
+    try_pop_font, FontError, FontId,
 };
 pub use frame::{
     imgui_new_frame, imgui_render, try_imgui_new_frame, try_imgui_render, wants_text_input,

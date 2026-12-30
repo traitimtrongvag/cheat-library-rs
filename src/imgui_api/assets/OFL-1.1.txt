@@ -1,5 +1,5 @@
 Copyright (c) 2007 Google Inc. All Rights Reserved. (Noto Mono)
-Copyright (c) Font Awesome (Font Awesome 7 Free Solid 7.2.0)
+Copyright (c) Fonticons, Inc. (Font Awesome 7 Free Solid and Brands 7.2.0)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
