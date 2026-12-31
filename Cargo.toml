@@ -31,9 +31,10 @@ default = []
 xdl = []
 substrate = []
 host-tests = []
+zygisk = []
 
 [profile.release]
 opt-level = 3
 lto = true
 codegen-units = 1
-panic = "abort"
+panic = "unwind"

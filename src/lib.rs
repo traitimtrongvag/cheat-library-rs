@@ -2,6 +2,9 @@
 
 pub mod offsets;
 
+#[cfg(feature = "zygisk")]
+pub mod zygisk;
+
 #[cfg(all(target_arch = "aarch64", not(feature = "host-tests")))]
 #[allow(dead_code, unused_mut)]
 mod and64inlinehook;
