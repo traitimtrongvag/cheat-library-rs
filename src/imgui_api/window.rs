@@ -210,14 +210,13 @@ impl Ui<'_> {
         pivot_y: f32,
     ) -> Result<(), UiError> {
         self.ensure_active()?;
-        if ![x, y, pivot_x, pivot_y].iter().all(|value| value.is_finite()) {
+        if ![x, y, pivot_x, pivot_y]
+            .iter()
+            .all(|value| value.is_finite())
+        {
             return Err(UiError::InvalidArgument);
         }
-        if !unsafe {
-            ffi::ImGui_SetNextWindowPosPivot(
-                x, y, condition as i32, pivot_x, pivot_y,
-            )
-        } {
+        if !unsafe { ffi::ImGui_SetNextWindowPosPivot(x, y, condition as i32, pivot_x, pivot_y) } {
             return Err(UiError::NativeFailure);
         }
         Ok(())
@@ -239,11 +238,7 @@ impl Ui<'_> {
         Ok(())
     }
 
-    pub(crate) fn set_current_window_position(
-        &mut self,
-        x: f32,
-        y: f32,
-    ) -> Result<(), UiError> {
+    pub(crate) fn set_current_window_position(&mut self, x: f32, y: f32) -> Result<(), UiError> {
         self.ensure_active()?;
         if !x.is_finite() || !y.is_finite() {
             return Err(UiError::InvalidArgument);

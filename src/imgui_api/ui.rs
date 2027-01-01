@@ -174,7 +174,11 @@ impl<'frame> Ui<'frame> {
         rounding: f32,
     ) -> Result<(), UiError> {
         self.ensure_active()?;
-        if min.iter().chain(max.iter()).chain(color.iter()).any(|v| !v.is_finite())
+        if min
+            .iter()
+            .chain(max.iter())
+            .chain(color.iter())
+            .any(|v| !v.is_finite())
             || !rounding.is_finite()
             || rounding < 0.0
         {
@@ -182,8 +186,7 @@ impl<'frame> Ui<'frame> {
         }
         if !unsafe {
             ffi::ImGui_DrawRectFilled(
-                min[0], min[1], max[0], max[1],
-                color[0], color[1], color[2], color[3], rounding,
+                min[0], min[1], max[0], max[1], color[0], color[1], color[2], color[3], rounding,
             )
         } {
             return Err(UiError::NativeFailure);
@@ -199,9 +202,7 @@ impl<'frame> Ui<'frame> {
         text: &str,
     ) -> Result<(), UiError> {
         self.ensure_active()?;
-        if !x.is_finite()
-            || !y.is_finite()
-            || color.iter().any(|component| !component.is_finite())
+        if !x.is_finite() || !y.is_finite() || color.iter().any(|component| !component.is_finite())
         {
             return Err(UiError::InvalidArgument);
         }
@@ -223,7 +224,9 @@ impl<'frame> Ui<'frame> {
         alpha: f32,
     ) -> Result<(), UiError> {
         self.ensure_active()?;
-        if ![x, y, width, height, alpha].iter().all(|value| value.is_finite())
+        if ![x, y, width, height, alpha]
+            .iter()
+            .all(|value| value.is_finite())
             || width <= 0.0
             || height <= 0.0
             || !(0.0..=1.0).contains(&alpha)
@@ -268,10 +271,13 @@ impl<'frame> Ui<'frame> {
         alpha: f32,
     ) -> Result<(), UiError> {
         self.ensure_active()?;
-        if ![x, y, width, height, alpha].iter().all(|value| value.is_finite())
+        if ![x, y, width, height, alpha]
+            .iter()
+            .all(|value| value.is_finite())
             || width <= 0.0
             || height <= 0.0
-            || !(0.0..=1.0).contains(&alpha) {
+            || !(0.0..=1.0).contains(&alpha)
+        {
             return Err(UiError::InvalidArgument);
         }
         if !unsafe { ffi::ImGui_DrawTextureAt(x, y, width, height, alpha) } {
