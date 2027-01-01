@@ -4,10 +4,14 @@
 //! lifecycle dispatch, and the Rust-facing API live here.
 
 use std::ffi::{c_void, CStr};
+use std::io::Read;
 use std::marker::PhantomData;
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::ptr::NonNull;
 use std::sync::{Mutex, OnceLock};
+
+use crate::process_filter::{valid_process_name, MAX_CONFIG_BYTES};
+pub use crate::process_filter::{ProcessFilterError, ZygiskProcessFilter};
 
 /// A process identity copied from the specialization arguments.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -144,9 +148,8 @@ impl ZygiskApi<'_> {
 
 /// Implement this trait to handle Zygisk's per-process lifecycle callbacks.
 ///
-/// Callbacks run in the forked app or system-server process. The API handle is
-/// provided only before specialization; Zygisk API methods are unavailable in
-/// post-specialization callbacks.
+/// The API handle is available only in `on_load` and pre-specialization
+/// callbacks; it must not be retained past the callback.
 pub trait ZygiskLifecycle: Send + 'static {
     fn on_load(&mut self, _api: &mut ZygiskLoadApi<'_>) {}
 
@@ -157,6 +160,11 @@ pub trait ZygiskLifecycle: Send + 'static {
     fn pre_server_specialize(&mut self, _api: &mut ZygiskApi<'_>, _process: ProcessIdentity) {}
 
     fn post_server_specialize(&mut self, _process: ProcessIdentity) {}
+
+    fn post_app_specialize_with_vm(&mut self, process: ProcessIdentity, _vm: &jni::JavaVM) -> bool {
+        self.post_app_specialize(process);
+        true
+    }
 }
 
 static LIFECYCLE_FACTORY: OnceLock<fn() -> Box<dyn ZygiskLifecycle>> = OnceLock::new();
@@ -178,44 +186,157 @@ where
 struct CognacLifecycle;
 
 impl ZygiskLifecycle for CognacLifecycle {
-    fn on_load(&mut self, api: &mut ZygiskLoadApi<'_>) {
-        android_logger::init_once(
-            android_logger::Config::default()
-                .with_max_level(log::LevelFilter::Error)
-                .with_tag("cognac"),
-        );
-
-        let env = match unsafe { jni::JNIEnv::from_raw(api.env.as_ptr().cast()) } {
-            Ok(env) => env,
-            Err(error) => {
-                log::error!("Zygisk supplied an invalid JNI environment: {error}");
-                return;
-            }
-        };
-        let vm = match env.get_java_vm() {
-            Ok(vm) => vm,
-            Err(error) => {
-                log::error!("Unable to obtain JavaVM from Zygisk JNI environment: {error}");
-                return;
-            }
-        };
+    fn post_app_specialize_with_vm(&mut self, _process: ProcessIdentity, vm: &jni::JavaVM) -> bool {
         let vm_ptr = vm.get_java_vm_pointer();
-
         if let Err(error) = unsafe { crate::helper::initialize(vm_ptr) } {
-            log::error!("{}", error);
+            log::error!("Unable to initialize media-volume JNI helper: {error}");
         }
         if let Err(error) = unsafe { crate::config::initialize(vm_ptr) } {
-            log::error!("{}", error);
+            log::error!("Unable to initialize menu-config JNI helper: {error}");
         }
-        crate::includes::init_jvm(&vm);
-        if !crate::hooks::initialize_async() {
+        if let Err(error) = crate::includes::tools::jni_stuff::initialize_jvm(vm) {
+            log::error!("Unable to initialize JNI helpers: {error}");
+        }
+        if !crate::hooks::initialize_zygisk_async() {
             log::error!("Cognac hook initialization could not be started");
+            return false;
         }
+        log::info!("[zygisk] native initialization startup accepted; IL2CPP discovery is optional");
+        true
     }
+}
+
+fn process_name_from_jni(env: *mut c_void, raw_name: *mut c_void) -> Result<String, String> {
+    let env = NonNull::new(env).ok_or_else(|| "JNIEnv is null".to_owned())?;
+    let raw_name = NonNull::new(raw_name).ok_or_else(|| "process name is null".to_owned())?;
+    let mut env = unsafe { jni::JNIEnv::from_raw(env.as_ptr().cast()) }
+        .map_err(|error| format!("invalid JNIEnv: {error}"))?;
+    let raw_name = unsafe { jni::objects::JString::from_raw(raw_name.as_ptr().cast()) };
+    let name = match env.get_string(&raw_name) {
+        Ok(name) => {
+            let name: String = name.into();
+            name
+        }
+        Err(_) => {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            return Err("could not read process name from JNI".to_owned());
+        }
+    };
+    if valid_process_name(&name) {
+        Ok(name)
+    } else {
+        Err("process name is invalid".to_owned())
+    }
+}
+
+fn load_process_filter(api: &mut ZygiskApi<'_>) -> Result<ZygiskProcessFilter, String> {
+    let module_dir = api
+        .module_dir()
+        .map_err(|error| format!("could not obtain Zygisk module directory: {error}"))?;
+    let config_name = CStr::from_bytes_with_nul(b"processes.conf\0")
+        .map_err(|error| format!("invalid process configuration filename: {error}"))?;
+    let fd = unsafe {
+        libc::openat(
+            module_dir.as_raw_fd(),
+            config_name.as_ptr(),
+            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    if fd < 0 {
+        return Err(format!(
+            "could not open processes.conf: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+
+    let file = unsafe { std::fs::File::from_raw_fd(fd) };
+    if !file
+        .metadata()
+        .map_err(|error| format!("could not inspect processes.conf: {error}"))?
+        .is_file()
+    {
+        return Err("processes.conf is not a regular file".to_owned());
+    }
+
+    let mut contents = Vec::new();
+    file.take((MAX_CONFIG_BYTES + 1) as u64)
+        .read_to_end(&mut contents)
+        .map_err(|error| format!("could not read processes.conf: {error}"))?;
+    if contents.len() > MAX_CONFIG_BYTES {
+        return Err(format!(
+            "processes.conf exceeds the {MAX_CONFIG_BYTES}-byte limit"
+        ));
+    }
+
+    let contents = std::str::from_utf8(&contents)
+        .map_err(|error| format!("processes.conf is not valid UTF-8: {error}"))?;
+    ZygiskProcessFilter::parse(contents).map_err(|error| error.to_string())
+}
+
+fn selected_process(api: *mut c_void, env: *mut c_void, raw_name: *mut c_void) -> bool {
+    let process_name = match process_name_from_jni(env, raw_name) {
+        Ok(process_name) => process_name,
+        Err(error) => {
+            log::error!("[zygisk] process selection failed: {error}");
+            return false;
+        }
+    };
+    let Some(raw_api) = NonNull::new(api) else {
+        log::error!("[zygisk] process selection failed: Zygisk API is null");
+        return false;
+    };
+
+    let mut api = ZygiskApi {
+        raw: raw_api,
+        _callback: PhantomData,
+    };
+    let filter = match load_process_filter(&mut api) {
+        Ok(filter) => filter,
+        Err(error) => {
+            log::error!("[zygisk] process selection failed: {error}");
+            return false;
+        }
+    };
+    let selected = filter.matches(&process_name);
+    if selected {
+        log::info!("[zygisk] process filter selected {process_name}");
+    } else {
+        log::info!("[zygisk] process filter rejected {process_name}");
+    }
+    selected
 }
 
 struct Runtime {
     lifecycle: Mutex<Box<dyn ZygiskLifecycle>>,
+    startup: Mutex<RuntimeStartupState>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RuntimeStartupState {
+    Uninitialized,
+    Starting,
+    Started,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RuntimeStartupClaim {
+    Start,
+    AlreadyStarted,
+    Reject,
+}
+
+fn claim_runtime_startup(state: &mut RuntimeStartupState) -> RuntimeStartupClaim {
+    match *state {
+        RuntimeStartupState::Started => RuntimeStartupClaim::AlreadyStarted,
+        RuntimeStartupState::Uninitialized => {
+            *state = RuntimeStartupState::Starting;
+            RuntimeStartupClaim::Start
+        }
+        RuntimeStartupState::Starting | RuntimeStartupState::Failed => RuntimeStartupClaim::Reject,
+    }
 }
 
 fn owned_fd(fd: i32, error: &'static str) -> std::io::Result<OwnedFd> {
@@ -244,15 +365,41 @@ fn ffi_guard(name: &'static str, callback: impl FnOnce()) {
     }
 }
 
+fn init_zygisk_logger() {
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(log::LevelFilter::Info)
+            .with_tag("cognac"),
+    );
+}
+
+#[no_mangle]
+extern "C" fn cognac_zygisk_log_bridge(level: i32, message: *const std::ffi::c_char) {
+    ffi_guard("bridge_log", || {
+        let Some(message) = NonNull::new(message.cast_mut()) else {
+            log::error!("[zygisk] native bridge supplied a null diagnostic");
+            return;
+        };
+        let message = unsafe { CStr::from_ptr(message.as_ptr()) }.to_string_lossy();
+        match level {
+            0 => log::info!("[zygisk] {message}"),
+            1 => log::warn!("[zygisk] {message}"),
+            _ => log::error!("[zygisk] {message}"),
+        }
+    });
+}
+
 #[no_mangle]
 extern "C" fn cognac_zygisk_create() -> *mut c_void {
     match std::panic::catch_unwind(|| {
+        init_zygisk_logger();
         let lifecycle = LIFECYCLE_FACTORY
             .get()
             .map(|factory| factory())
             .unwrap_or_else(|| Box::new(CognacLifecycle::default()));
         Box::into_raw(Box::new(Runtime {
             lifecycle: Mutex::new(lifecycle),
+            startup: Mutex::new(RuntimeStartupState::Uninitialized),
         }))
         .cast()
     }) {
@@ -266,9 +413,23 @@ extern "C" fn cognac_zygisk_create() -> *mut c_void {
 
 #[no_mangle]
 pub extern "C" fn zygisk_module_entry(api_table: *mut c_void, env: *mut c_void) {
+    init_zygisk_logger();
+    log::info!("[zygisk] module entry started");
     ffi_guard("module_entry", || unsafe {
         cognac_zygisk_module_entry(api_table, env)
     });
+}
+
+#[no_mangle]
+extern "C" fn cognac_zygisk_process_selected(
+    api: *mut c_void,
+    env: *mut c_void,
+    process_name: *mut c_void,
+) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        selected_process(api, env, process_name)
+    }))
+    .unwrap_or(false)
 }
 
 #[no_mangle]
@@ -304,6 +465,60 @@ extern "C" fn cognac_zygisk_pre_app(state: *mut c_void, api: *mut c_void, uid: i
             lifecycle.pre_app_specialize(&mut api, ProcessIdentity { uid, gid });
         });
     });
+}
+
+#[no_mangle]
+extern "C" fn cognac_zygisk_post_app_with_vm(
+    state: *mut c_void,
+    vm: *mut c_void,
+    uid: i32,
+    gid: i32,
+) -> bool {
+    let Some(state) = NonNull::new(state.cast::<Runtime>()) else {
+        return false;
+    };
+    let runtime = unsafe { state.as_ref() };
+    let mut startup = runtime
+        .startup
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match claim_runtime_startup(&mut startup) {
+        RuntimeStartupClaim::AlreadyStarted => return true,
+        RuntimeStartupClaim::Start => {}
+        RuntimeStartupClaim::Reject => return false,
+    }
+    let Some(vm) = NonNull::new(vm.cast::<jni::sys::JavaVM>()) else {
+        *startup = RuntimeStartupState::Failed;
+        return false;
+    };
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let vm = unsafe { jni::JavaVM::from_raw(vm.as_ptr()) }
+            .map_err(|error| format!("invalid JavaVM supplied by Zygisk: {error}"))?;
+        let mut lifecycle = runtime
+            .lifecycle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok::<bool, String>(lifecycle.post_app_specialize_with_vm(ProcessIdentity { uid, gid }, &vm))
+    }));
+
+    let started = match result {
+        Ok(Ok(started)) => started,
+        Ok(Err(error)) => {
+            log::error!("{error}");
+            false
+        }
+        Err(_) => {
+            log::error!("panic contained while starting Zygisk runtime");
+            false
+        }
+    };
+    *startup = if started {
+        RuntimeStartupState::Started
+    } else {
+        RuntimeStartupState::Failed
+    };
+    started
 }
 
 #[no_mangle]
@@ -367,4 +582,38 @@ unsafe extern "C" {
         symbol: *const std::ffi::c_char,
     );
     fn cognac_zygisk_api_plt_hook_commit(api: *mut c_void) -> bool;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{claim_runtime_startup, RuntimeStartupClaim, RuntimeStartupState};
+
+    #[test]
+    fn duplicate_post_specialize_initialization_is_not_restarted() {
+        let mut state = RuntimeStartupState::Uninitialized;
+        assert_eq!(
+            claim_runtime_startup(&mut state),
+            RuntimeStartupClaim::Start
+        );
+        assert_eq!(state, RuntimeStartupState::Starting);
+        assert_eq!(
+            claim_runtime_startup(&mut state),
+            RuntimeStartupClaim::Reject
+        );
+
+        state = RuntimeStartupState::Started;
+        assert_eq!(
+            claim_runtime_startup(&mut state),
+            RuntimeStartupClaim::AlreadyStarted
+        );
+    }
+
+    #[test]
+    fn failed_post_specialize_initialization_is_not_restarted() {
+        let mut state = RuntimeStartupState::Failed;
+        assert_eq!(
+            claim_runtime_startup(&mut state),
+            RuntimeStartupClaim::Reject
+        );
+    }
 }

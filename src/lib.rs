@@ -1,6 +1,13 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 
+#[cfg(all(target_os = "android", not(feature = "xdl")))]
+compile_error!("Android builds require the xDL IL2CPP resolver; enable the xdl feature");
+
 pub mod offsets;
+
+#[cfg(any(feature = "zygisk", test))]
+#[path = "zygisk/process_filter.rs"]
+mod process_filter;
 
 #[cfg(feature = "zygisk")]
 pub mod zygisk;
@@ -10,14 +17,18 @@ pub mod zygisk;
 mod and64inlinehook;
 mod c_api;
 mod config;
-mod hooks;
 mod helper;
+mod hooks;
 pub mod imgui_api;
 pub mod includes;
 mod integration;
 mod menu;
 mod remap;
 mod unity_input;
+pub use hooks::{runtime_diagnostics, Il2CppMappingDiagnostics, RuntimeDiagnostics, RuntimeStatus};
+pub use includes::il2cpp_sdk::{
+    il2cpp_readiness_diagnostics, Il2CppReadinessSnapshot, Il2CppReadinessStage,
+};
 
 #[cfg(not(all(feature = "host-tests", not(target_os = "android"))))]
 use android_logger::Config;
@@ -32,7 +43,7 @@ pub extern "system" fn JNI_OnLoad(
 ) -> jni::sys::jint {
     android_logger::init_once(
         Config::default()
-            .with_max_level(log::LevelFilter::Error)
+            .with_max_level(log::LevelFilter::Info)
             .with_tag("cognac"),
     );
 

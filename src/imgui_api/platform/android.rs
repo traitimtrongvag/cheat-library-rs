@@ -15,6 +15,7 @@ const MAX_PENDING_ANDROID_KEY_EVENTS: usize = 256;
 static PENDING_COMMITTED_TEXT: Mutex<String> = Mutex::new(String::new());
 static PENDING_ANDROID_KEY_EVENTS: Mutex<VecDeque<AndroidKeyEvent>> = Mutex::new(VecDeque::new());
 static UNITY_INPUT_WANTS_CAPTURE_MOUSE: AtomicBool = AtomicBool::new(false);
+static FIRST_NATIVE_TOUCH_REJECTED_LOGGED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AndroidInputError {
@@ -307,7 +308,13 @@ pub(crate) fn process_touch_event(
     let plan = plan_touch_event(state.active_pointer, event);
     if let Some(action) = plan.action {
         let (x, y) = plan.position.unwrap_or((0.0, 0.0));
-        if !unsafe { ffi::ImGui_AndroidQueueTouchEvent(action as i32, x, y) } {
+        let accepted = unsafe { ffi::ImGui_AndroidQueueTouchEvent(action as i32, x, y) };
+        if !accepted {
+            if !FIRST_NATIVE_TOUCH_REJECTED_LOGGED.swap(true, Ordering::AcqRel) {
+                log::error!(
+                    "[imgui-input] native touch queue rejected action={action:?}; context and frame checks passed, so inspect Android backend initialization and Rust touch mode"
+                );
+            }
             return Err(AndroidInputError::NativeFailure);
         }
     }

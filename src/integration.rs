@@ -118,6 +118,7 @@ static REGISTRATIONS: OnceLock<Mutex<Vec<Registration>>> = OnceLock::new();
 static RENDER_THREAD: Mutex<Option<ThreadId>> = Mutex::new(None);
 // Input callbacks can run off the EGL thread; drain this FIFO before each ImGui frame.
 static TOUCH_DISPATCHER: OnceLock<Mutex<TouchDispatcher>> = OnceLock::new();
+static INVALID_TOUCH_POINT_LOGGED: AtomicBool = AtomicBool::new(false);
 
 const MAX_PENDING_TOUCH_EVENTS: usize = 256;
 const MAX_ACTIVE_POINTERS: usize = 32;
@@ -175,10 +176,15 @@ impl TouchDispatcher {
                 let PendingTouchEvent::Down(point) = event else {
                     return false;
                 };
-                if crate::imgui_api::platform::android::validate_touch_point(point).is_err() {
+                if let Err(error) = crate::imgui_api::platform::android::validate_touch_point(point)
+                {
+                    if !INVALID_TOUCH_POINT_LOGGED.swap(true, Ordering::AcqRel) {
+                        log::warn!("[touch-dispatch] rejecting invalid Down point: {error}");
+                    }
                     return false;
                 }
-                if !self.capture_rect.is_some_and(|rect| rect.contains(point)) {
+                let capture_rect = self.capture_rect;
+                if !capture_rect.is_some_and(|rect| rect.contains(point)) {
                     self.gesture = GestureState::Passthrough {
                         pointer_ids: vec![point.pointer_id],
                     };
@@ -417,7 +423,8 @@ pub(crate) fn render(width: i32, height: i32) -> bool {
         return false;
     }
 
-    if let Err(error) = with_runtime(|runtime| runtime.render(width, height)).and_then(|result| result)
+    if let Err(error) =
+        with_runtime(|runtime| runtime.render(width, height)).and_then(|result| result)
     {
         if error != IntegrationError::RenderNotInitialized {
             log::error!("{}: {}", obfstr!("Native integration render failed"), error);

@@ -7,6 +7,8 @@ Start here, then pick the side of the fence you need:
 - [HTTP client](http-client.md) — the `includes::http` Rust HTTP/HTTPS client.
 - [Android integration](integration.md) — EGL hooks, render-thread rules, and
   app-side event forwarding.
+- [Zygisk module packaging](zygisk-packaging.md) — build, validate, install,
+  diagnose, and remove a Magisk Zygisk module ZIP.
 - [Fonts and themes](font-theme.md) — atlas setup, bundled fonts, icons, and
   style presets.
 

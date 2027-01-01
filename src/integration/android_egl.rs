@@ -9,9 +9,6 @@ const EGL_READ: i32 = 0x305A;
 const EGL_WIDTH: i32 = 0x3057;
 #[cfg(target_os = "android")]
 const EGL_HEIGHT: i32 = 0x3056;
-#[cfg(target_os = "android")]
-const EGL_SUCCESS: u32 = 0x3000;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct EglDimensions {
     pub(crate) width: i32,
@@ -61,7 +58,6 @@ impl EglSnapshot {
     pub(crate) fn same_context(self, other: Self) -> bool {
         !self.context.is_null() && self.display == other.display && self.context == other.context
     }
-
 }
 
 impl Default for EglSnapshot {
@@ -225,10 +221,7 @@ fn query_surface_dimensions(snapshot: EglSnapshot) -> Result<EglDimensions, EglD
 
 #[cfg(target_os = "android")]
 unsafe fn clear_previous_egl_error() {
-    let error = eglGetError();
-    if error != EGL_SUCCESS {
-        log::debug!("Pre-existing EGL error before surface query: {error:#x}");
-    }
+    let _ = eglGetError();
 }
 
 #[cfg(target_os = "android")]

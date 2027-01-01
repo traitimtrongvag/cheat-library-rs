@@ -136,16 +136,18 @@ fn main() {
         xdl.cpp(false)
             .flag("-std=c99")
             .flag("-fPIC")
+            .define("XDL_COGNAC_PUBLIC_MAPPING_ONLY", None)
             .include("src/includes/xdl");
         xdl.target(&target);
         for file in [
             "src/includes/xdl/xdl.c",
-            "src/includes/xdl/xdl_iterate.c",
-            "src/includes/xdl/xdl_linker.c",
-            "src/includes/xdl/xdl_lzma.c",
+            "src/includes/xdl/xdl_public_stubs.c",
             "src/includes/xdl/xdl_util.c",
         ] {
             xdl.file(file);
+            println!("cargo:rerun-if-changed={file}");
+        }
+        for file in ["src/includes/xdl/LICENSE", "src/includes/xdl/VENDORED.txt"] {
             println!("cargo:rerun-if-changed={file}");
         }
         xdl.compile("xdl");

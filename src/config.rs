@@ -51,8 +51,14 @@ pub(crate) unsafe fn initialize(vm: *mut jni::sys::JavaVM) -> Result<(), String>
     }
     let vm_handle =
         unsafe { JavaVM::from_raw(vm) }.map_err(|error| format!("invalid JavaVM: {error}"))?;
-    JVM.set(vm_handle)
-        .map_err(|_| "config JavaVM initialization raced".to_owned())
+    match JVM.set(vm_handle) {
+        Ok(()) => Ok(()),
+        Err(_) => match JVM.get() {
+            Some(existing) if existing.get_java_vm_pointer() == vm => Ok(()),
+            Some(_) => Err("config helper was initialized with a different JavaVM".to_owned()),
+            None => Err("config JavaVM initialization raced".to_owned()),
+        },
+    }
 }
 
 fn with_env<T>(action: impl FnOnce(&mut JNIEnv<'_>) -> Result<T, String>) -> Result<T, String> {
