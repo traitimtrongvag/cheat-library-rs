@@ -8,6 +8,8 @@ use std::fs::File;
 #[cfg(all(not(target_os = "android"), feature = "host-tests"))]
 use std::io::Read;
 use std::io::{BufRead, BufReader};
+use std::marker::PhantomData;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::thread;
@@ -161,6 +163,14 @@ pub(crate) fn record_il2cpp_exports_ready() {
         .exports_succeeded();
 }
 
+pub(crate) fn record_il2cpp_worker_ready() {
+    *LAST_ATTACH_ERROR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    record_il2cpp_exports_ready();
+    record_il2cpp_sdk_ready(true);
+}
+
 pub(crate) fn record_il2cpp_sdk_ready(domain_non_null: bool) -> bool {
     let mut readiness = IL2CPP_READINESS
         .lock()
@@ -199,6 +209,9 @@ pub(crate) fn record_il2cpp_readiness_cancelled(detail: String) {
 type AssemblyGetImage = unsafe extern "C" fn(*const c_void) -> *const c_void;
 type DomainGet = unsafe extern "C" fn() -> *mut c_void;
 type DomainGetAssemblies = unsafe extern "C" fn(*const c_void, *mut usize) -> *mut *mut c_void;
+type ThreadCurrent = unsafe extern "C" fn() -> *mut c_void;
+type ThreadAttach = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+type ThreadDetach = unsafe extern "C" fn(*mut c_void);
 type ImageGetName = unsafe extern "C" fn(*mut c_void) -> *const i8;
 type ClassFromName = unsafe extern "C" fn(*const c_void, *const i8, *const i8) -> *mut c_void;
 type ClassGetFieldFromName = unsafe extern "C" fn(*mut c_void, *const i8) -> *mut c_void;
@@ -226,12 +239,19 @@ type FieldSetValue = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void)
 type ArrayLength = unsafe extern "C" fn(*mut c_void) -> u32;
 type Il2CppInit = unsafe extern "C" fn(*const i8);
 
+const IL2CPP_THREAD_CURRENT_EXPORT: &str = "il2cpp_thread_current";
+const IL2CPP_THREAD_ATTACH_EXPORT: &str = "il2cpp_thread_attach";
+const IL2CPP_THREAD_DETACH_EXPORT: &str = "il2cpp_thread_detach";
+
 struct RuntimeApi {
     library: String,
     handle: usize,
     assembly_get_image: AssemblyGetImage,
     domain_get: DomainGet,
     domain_get_assemblies: DomainGetAssemblies,
+    thread_current: ThreadCurrent,
+    thread_attach: ThreadAttach,
+    thread_detach: ThreadDetach,
     image_get_name: ImageGetName,
     class_from_name: ClassFromName,
     class_get_field_from_name: ClassGetFieldFromName,
@@ -252,6 +272,63 @@ struct RuntimeApi {
     field_get_value: Option<FieldGetValue>,
     field_set_value: Option<FieldSetValue>,
     array_length: Option<ArrayLength>,
+}
+
+#[derive(Clone, Copy)]
+struct ThreadAttachmentApi {
+    current: ThreadCurrent,
+    attach: ThreadAttach,
+    detach: ThreadDetach,
+}
+
+/// A thread-local IL2CPP attachment released only by the thread that acquired it.
+pub(crate) struct Il2CppThreadAttachment {
+    api: ThreadAttachmentApi,
+    thread: *mut c_void,
+    attached_here: bool,
+    _not_send: PhantomData<Rc<()>>,
+}
+
+impl Il2CppThreadAttachment {
+    fn attach(api: ThreadAttachmentApi, domain_get: DomainGet) -> Result<Self, String> {
+        let current = unsafe { (api.current)() };
+        if !current.is_null() {
+            return Ok(Self {
+                api,
+                thread: current,
+                attached_here: false,
+                _not_send: PhantomData,
+            });
+        }
+
+        let domain = unsafe { domain_get() };
+        if domain.is_null() {
+            return Err("il2cpp_domain_get returned null before thread attachment".to_owned());
+        }
+        let thread = unsafe { (api.attach)(domain) };
+        if thread.is_null() {
+            return Err("il2cpp_thread_attach returned null".to_owned());
+        }
+        Ok(Self {
+            api,
+            thread,
+            attached_here: true,
+            _not_send: PhantomData,
+        })
+    }
+
+    #[cfg(test)]
+    fn attached_here(&self) -> bool {
+        self.attached_here
+    }
+}
+
+impl Drop for Il2CppThreadAttachment {
+    fn drop(&mut self) {
+        if self.attached_here {
+            unsafe { (self.api.detach)(self.thread) };
+        }
+    }
 }
 
 static IL2CPP_RUNTIME: OnceLock<RuntimeApi> = OnceLock::new();
@@ -285,10 +362,12 @@ const CURRENT_ABI: &str = std::env::consts::ARCH;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Il2CppAttachError {
+    LifecycleCancelled,
     InvalidLibraryName,
     LibraryNotLoaded(String),
     LibraryMappedButUnopenable(String),
     PublicMappingUnavailable(String),
+    ThreadAttachmentFailed(String),
     AlreadyAttachedToDifferentLibrary {
         attached: String,
         requested: String,
@@ -307,6 +386,7 @@ impl Il2CppAttachError {
             self,
             Self::LibraryNotLoaded(_)
                 | Self::PublicMappingUnavailable(_)
+                | Self::ThreadAttachmentFailed(_)
                 | Self::RuntimeNotInitialized(_)
         )
     }
@@ -338,6 +418,7 @@ impl std::error::Error for Il2CppInvokeError {}
 impl std::fmt::Display for Il2CppAttachError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::LifecycleCancelled => formatter.write_str("IL2CPP initialization was cancelled"),
             Self::InvalidLibraryName => formatter.write_str("invalid IL2CPP library name"),
             Self::LibraryNotLoaded(library) => {
                 write!(formatter, "IL2CPP library '{library}' is not loaded")
@@ -352,6 +433,12 @@ impl std::fmt::Display for Il2CppAttachError {
                 write!(
                     formatter,
                     "public xDL mapping capability is not ready: {detail}"
+                )
+            }
+            Self::ThreadAttachmentFailed(detail) => {
+                write!(
+                    formatter,
+                    "could not attach the current thread to IL2CPP: {detail}"
                 )
             }
             Self::AlreadyAttachedToDifferentLibrary {
@@ -384,7 +471,7 @@ impl std::fmt::Display for Il2CppAttachError {
 impl std::error::Error for Il2CppAttachError {}
 
 macro_rules! load_symbol {
-    ($handle:expr, $name:literal, $type:ty) => {{
+    ($handle:expr, $name:expr, $type:ty) => {{
         let name = CString::new($name).expect("static IL2CPP symbol name");
         #[cfg(target_os = "android")]
         let address = crate::includes::xdl::symbol(
@@ -498,8 +585,6 @@ fn open_loaded_library_xdl(libname: &str) -> Result<*mut c_void, Il2CppAttachErr
             "KittyMemory has not discovered a validated {libname} mapping yet"
         )));
     }
-    record_il2cpp_mapping_ready();
-
     let mut search = PublicPhdrSearch {
         library_name: libname.as_bytes().to_vec(),
         kitty_bases: kitty_bases.clone(),
@@ -644,7 +729,7 @@ fn il2cpp_lookup_context() -> String {
 fn resolve_runtime(libname: &str, handle: *mut c_void) -> Result<RuntimeApi, Il2CppAttachError> {
     let mut missing = Vec::new();
     macro_rules! required {
-        ($symbol:literal, $type:ty) => {{
+        ($symbol:expr, $type:ty) => {{
             let result = load_symbol!(handle, $symbol, $type);
             if result.is_none() {
                 log::error!("[il2cpp][xdl] required export missing: {}", $symbol);
@@ -657,6 +742,9 @@ fn resolve_runtime(libname: &str, handle: *mut c_void) -> Result<RuntimeApi, Il2
     let assembly_get_image = required!("il2cpp_assembly_get_image", AssemblyGetImage);
     let domain_get = required!("il2cpp_domain_get", DomainGet);
     let domain_get_assemblies = required!("il2cpp_domain_get_assemblies", DomainGetAssemblies);
+    let thread_current = required!(IL2CPP_THREAD_CURRENT_EXPORT, ThreadCurrent);
+    let thread_attach = required!(IL2CPP_THREAD_ATTACH_EXPORT, ThreadAttach);
+    let thread_detach = required!(IL2CPP_THREAD_DETACH_EXPORT, ThreadDetach);
     let image_get_name = required!("il2cpp_image_get_name", ImageGetName);
     let class_from_name = required!("il2cpp_class_from_name", ClassFromName);
     let class_get_field_from_name =
@@ -693,6 +781,9 @@ fn resolve_runtime(libname: &str, handle: *mut c_void) -> Result<RuntimeApi, Il2
         assembly_get_image: assembly_get_image.expect("required symbol checked"),
         domain_get: domain_get.expect("required symbol checked"),
         domain_get_assemblies: domain_get_assemblies.expect("required symbol checked"),
+        thread_current: thread_current.expect("required symbol checked"),
+        thread_attach: thread_attach.expect("required symbol checked"),
+        thread_detach: thread_detach.expect("required symbol checked"),
         image_get_name: image_get_name.expect("required symbol checked"),
         class_from_name: class_from_name.expect("required symbol checked"),
         class_get_field_from_name: class_get_field_from_name.expect("required symbol checked"),
@@ -720,13 +811,45 @@ fn resolve_runtime(libname: &str, handle: *mut c_void) -> Result<RuntimeApi, Il2
     })
 }
 
+pub(crate) fn attach_current_thread() -> Result<Il2CppThreadAttachment, String> {
+    let runtime = IL2CPP_RUNTIME
+        .get()
+        .ok_or_else(|| "IL2CPP runtime exports are not available".to_owned())?;
+    Il2CppThreadAttachment::attach(
+        ThreadAttachmentApi {
+            current: runtime.thread_current,
+            attach: runtime.thread_attach,
+            detach: runtime.thread_detach,
+        },
+        runtime.domain_get,
+    )
+}
+
 fn attach_runtime(libname: &str) -> Result<(), Il2CppAttachError> {
+    attach_runtime_cancellable(libname, &|| false, true)
+}
+
+fn attach_runtime_cancellable(
+    libname: &str,
+    cancelled: &dyn Fn() -> bool,
+    publish_readiness: bool,
+) -> Result<(), Il2CppAttachError> {
+    if cancelled() {
+        return Err(Il2CppAttachError::LifecycleCancelled);
+    }
     if libname.is_empty() || libname.contains('\0') {
         return Err(Il2CppAttachError::InvalidLibraryName);
     }
     if let Some(runtime) = IL2CPP_RUNTIME.get() {
         return if runtime.library == libname {
-            Ok(())
+            if cancelled() {
+                Err(Il2CppAttachError::LifecycleCancelled)
+            } else {
+                if publish_readiness {
+                    record_il2cpp_exports_ready();
+                }
+                Ok(())
+            }
         } else {
             Err(Il2CppAttachError::AlreadyAttachedToDifferentLibrary {
                 attached: runtime.library.clone(),
@@ -736,26 +859,49 @@ fn attach_runtime(libname: &str) -> Result<(), Il2CppAttachError> {
     }
 
     let handle = open_loaded_library(libname)?;
+    if cancelled() {
+        close_loaded_library(handle);
+        return Err(Il2CppAttachError::LifecycleCancelled);
+    }
     let candidate = match resolve_runtime(libname, handle) {
         Ok(candidate) => candidate,
         Err(error) => {
-            record_il2cpp_readiness_failure(error.to_string());
+            if publish_readiness && !cancelled() {
+                record_il2cpp_readiness_failure(error.to_string());
+            }
+            if cancelled() {
+                return Err(Il2CppAttachError::LifecycleCancelled);
+            }
             return Err(error);
         }
     };
+    if cancelled() {
+        close_loaded_library(candidate.handle as *mut c_void);
+        return Err(Il2CppAttachError::LifecycleCancelled);
+    }
     match publish_once(&IL2CPP_RUNTIME, candidate) {
         Ok(()) => {
-            record_il2cpp_exports_ready();
-            *LAST_ATTACH_ERROR
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            if cancelled() {
+                return Err(Il2CppAttachError::LifecycleCancelled);
+            }
+            if publish_readiness {
+                record_il2cpp_exports_ready();
+                *LAST_ATTACH_ERROR
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            }
             Ok(())
         }
         Err(candidate) => {
             close_loaded_library(candidate.handle as *mut c_void);
+            if cancelled() {
+                return Err(Il2CppAttachError::LifecycleCancelled);
+            }
             let runtime = IL2CPP_RUNTIME.get().expect("runtime was initialized");
             if runtime.library == libname {
-                record_il2cpp_exports_ready();
+                if publish_readiness {
+                    record_il2cpp_exports_ready();
+                }
                 Ok(())
             } else {
                 Err(Il2CppAttachError::AlreadyAttachedToDifferentLibrary {
@@ -1032,6 +1178,20 @@ pub fn attach_wait(
     max_attempts: usize,
     retry_delay: Duration,
 ) -> Result<(), Il2CppAttachError> {
+    attach_wait_cancellable(libname, max_attempts, retry_delay, &|| false, true, true)
+}
+
+fn attach_wait_cancellable(
+    libname: &str,
+    max_attempts: usize,
+    retry_delay: Duration,
+    cancelled: &dyn Fn() -> bool,
+    convert_public_mapping_unavailable: bool,
+    publish_readiness: bool,
+) -> Result<(), Il2CppAttachError> {
+    if cancelled() {
+        return Err(Il2CppAttachError::LifecycleCancelled);
+    }
     if libname.is_empty() || libname.contains('\0') {
         return Err(Il2CppAttachError::InvalidLibraryName);
     }
@@ -1051,6 +1211,9 @@ pub fn attach_wait(
     let mut hook_error = None;
 
     for attempt in 0..attempts {
+        if cancelled() {
+            return Err(Il2CppAttachError::LifecycleCancelled);
+        }
         if !hook_attempted {
             match install_il2cpp_init_hook(libname) {
                 Ok(()) => {
@@ -1064,12 +1227,17 @@ pub fn attach_wait(
                 Err(error @ Il2CppAttachError::PublicMappingUnavailable(_)) => {
                     hook_error = Some(error);
                 }
+                Err(error @ Il2CppAttachError::LifecycleCancelled) => return Err(error),
                 Err(error @ Il2CppAttachError::LibraryMappedButUnopenable(_)) => {
-                    record_il2cpp_readiness_failure(error.to_string());
+                    if publish_readiness && !cancelled() {
+                        record_il2cpp_readiness_failure(error.to_string());
+                    }
                     return Err(error);
                 }
                 Err(error) if !error.is_retryable() => {
-                    record_il2cpp_readiness_failure(error.to_string());
+                    if publish_readiness && !cancelled() {
+                        record_il2cpp_readiness_failure(error.to_string());
+                    }
                     return Err(error);
                 }
                 Err(error) => {
@@ -1079,30 +1247,58 @@ pub fn attach_wait(
                 }
             }
         }
+        if cancelled() {
+            return Err(Il2CppAttachError::LifecycleCancelled);
+        }
 
         let startup_ready =
             is_runtime_startup_safe(libname) && IL2CPP_FIRST_FRAME_SEEN.load(Ordering::Acquire);
         if library_seen && startup_ready {
-            if let Err(error) = attach_runtime(libname) {
-                *LAST_ATTACH_ERROR
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error.to_string());
-                if !error.is_retryable() {
+            if let Err(error) = attach_runtime_cancellable(libname, cancelled, publish_readiness) {
+                if matches!(error, Il2CppAttachError::LifecycleCancelled) || cancelled() {
+                    return Err(Il2CppAttachError::LifecycleCancelled);
+                }
+                if publish_readiness {
+                    *LAST_ATTACH_ERROR
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(error.to_string());
+                }
+                if publish_readiness && !error.is_retryable() {
                     record_il2cpp_readiness_failure(error.to_string());
                 }
                 return Err(error);
             }
-            if is_runtime_ready(libname) {
-                *LAST_ATTACH_ERROR
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                return Ok(());
+            match is_runtime_ready_cancellable(libname, cancelled, publish_readiness) {
+                Ok(true) => {
+                    if publish_readiness {
+                        *LAST_ATTACH_ERROR
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                    }
+                    return Ok(());
+                }
+                Ok(false) => {}
+                Err(error @ Il2CppAttachError::LifecycleCancelled) => return Err(error),
+                Err(error) if error.is_retryable() => hook_error = Some(error),
+                Err(error) => {
+                    if publish_readiness && !cancelled() {
+                        record_il2cpp_readiness_failure(error.to_string());
+                    }
+                    return Err(error);
+                }
             }
         }
 
+        if cancelled() {
+            return Err(Il2CppAttachError::LifecycleCancelled);
+        }
         if attempt + 1 < attempts {
             thread::sleep(retry_delay);
         }
+    }
+    if cancelled() {
+        return Err(Il2CppAttachError::LifecycleCancelled);
     }
 
     let error = hook_error.unwrap_or_else(|| {
@@ -1112,23 +1308,32 @@ pub fn attach_wait(
             Il2CppAttachError::RuntimeNotInitialized(libname.to_owned())
         }
     });
-    let error = match error {
-        Il2CppAttachError::PublicMappingUnavailable(detail) => {
-            #[cfg(feature = "zygisk")]
-            log::error!("[zygisk][xdl] capability limitation after retries: {detail}");
-            Il2CppAttachError::LibraryMappedButUnopenable(detail)
+    let error = if convert_public_mapping_unavailable {
+        match error {
+            Il2CppAttachError::PublicMappingUnavailable(detail) => {
+                #[cfg(feature = "zygisk")]
+                log::error!("[zygisk][xdl] capability limitation after retries: {detail}");
+                Il2CppAttachError::LibraryMappedButUnopenable(detail)
+            }
+            error => error,
         }
-        error => error,
+    } else {
+        error
     };
     let error = Err(error);
     if let Err(error) = &error {
-        *LAST_ATTACH_ERROR
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error.to_string());
-        if error.is_retryable() {
-            record_il2cpp_readiness_detail(error.to_string());
-        } else {
-            record_il2cpp_readiness_failure(error.to_string());
+        if cancelled() {
+            return Err(Il2CppAttachError::LifecycleCancelled);
+        }
+        if publish_readiness {
+            *LAST_ATTACH_ERROR
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error.to_string());
+            if error.is_retryable() {
+                record_il2cpp_readiness_detail(error.to_string());
+            } else {
+                record_il2cpp_readiness_failure(error.to_string());
+            }
         }
     }
     error
@@ -1140,6 +1345,15 @@ pub fn wait_for_il2cpp(
     retry_delay: Duration,
 ) -> Result<(), Il2CppAttachError> {
     attach_wait(libname, max_attempts, retry_delay)
+}
+
+pub(crate) fn wait_for_il2cpp_cancellable(
+    libname: &str,
+    max_attempts: usize,
+    retry_delay: Duration,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), Il2CppAttachError> {
+    attach_wait_cancellable(libname, max_attempts, retry_delay, &cancelled, false, false)
 }
 
 pub fn wait_for_il2cpp_default() -> Result<(), Il2CppAttachError> {
@@ -1173,14 +1387,32 @@ fn is_runtime_startup_safe(libname: &str) -> bool {
 }
 
 fn is_runtime_ready(libname: &str) -> bool {
+    is_runtime_ready_cancellable(libname, &|| false, true).unwrap_or(false)
+}
+
+fn is_runtime_ready_cancellable(
+    libname: &str,
+    cancelled: &dyn Fn() -> bool,
+    publish_readiness: bool,
+) -> Result<bool, Il2CppAttachError> {
+    if cancelled() {
+        return Err(Il2CppAttachError::LifecycleCancelled);
+    }
     if !is_runtime_startup_safe(libname) || !IL2CPP_FIRST_FRAME_SEEN.load(Ordering::Acquire) {
-        return false;
+        return Ok(false);
     }
     let Some(runtime) = IL2CPP_RUNTIME.get() else {
-        return false;
+        return Ok(false);
     };
+    let _thread = attach_current_thread().map_err(Il2CppAttachError::ThreadAttachmentFailed)?;
+    if cancelled() {
+        return Err(Il2CppAttachError::LifecycleCancelled);
+    }
     let domain_non_null = !unsafe { (runtime.domain_get)() }.is_null();
-    {
+    if cancelled() {
+        return Err(Il2CppAttachError::LifecycleCancelled);
+    }
+    if publish_readiness {
         let mut last_logged = DOMAIN_VALIDATION_LOGGED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1191,15 +1423,19 @@ fn is_runtime_ready(libname: &str) -> bool {
             }
         }
     }
-    let newly_ready = record_il2cpp_sdk_ready(domain_non_null);
-    let sdk_ready = domain_non_null && il2cpp_readiness_diagnostics().sdk_ready;
+    let newly_ready = publish_readiness && record_il2cpp_sdk_ready(domain_non_null);
+    let sdk_ready = if publish_readiness {
+        domain_non_null && il2cpp_readiness_diagnostics().sdk_ready
+    } else {
+        domain_non_null
+    };
     if newly_ready {
         #[cfg(feature = "zygisk")]
         log::info!("[zygisk][xdl] final SDK readiness: ready=true");
         #[cfg(not(feature = "zygisk"))]
         log::info!("[il2cpp][xdl] final SDK readiness: ready=true");
     }
-    sdk_ready
+    Ok(sdk_ready)
 }
 
 /// Checks startup signals, the first EGL frame, and whether the attached
@@ -2201,6 +2437,148 @@ mod tests {
     const INNER_NAME: &[u8] = b"Inner\0";
     const LEAF_NAME: &[u8] = b"Leaf\0";
 
+    #[derive(Default)]
+    struct FakeThreadState {
+        current: usize,
+        attach_calls: usize,
+        detach_calls: usize,
+        attach_fails: bool,
+        domain_is_null: bool,
+    }
+
+    thread_local! {
+        static FAKE_THREAD_STATE: RefCell<FakeThreadState> =
+            RefCell::new(FakeThreadState::default());
+    }
+
+    unsafe extern "C" fn fake_thread_current() -> *mut c_void {
+        FAKE_THREAD_STATE.with(|state| state.borrow().current as *mut c_void)
+    }
+
+    unsafe extern "C" fn fake_domain_get() -> *mut c_void {
+        FAKE_THREAD_STATE.with(|state| {
+            if state.borrow().domain_is_null {
+                std::ptr::null_mut()
+            } else {
+                0xd000usize as *mut c_void
+            }
+        })
+    }
+
+    unsafe extern "C" fn fake_thread_attach(domain: *mut c_void) -> *mut c_void {
+        FAKE_THREAD_STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            state.attach_calls += 1;
+            if domain != 0xd000usize as *mut c_void || state.attach_fails {
+                return std::ptr::null_mut();
+            }
+            state.current = 0xa000;
+            state.current as *mut c_void
+        })
+    }
+
+    unsafe extern "C" fn fake_thread_detach(thread: *mut c_void) {
+        FAKE_THREAD_STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            assert_eq!(thread, 0xa000usize as *mut c_void);
+            state.detach_calls += 1;
+            state.current = 0;
+        });
+    }
+
+    fn fake_thread_attachment() -> Result<Il2CppThreadAttachment, String> {
+        Il2CppThreadAttachment::attach(
+            ThreadAttachmentApi {
+                current: fake_thread_current,
+                attach: fake_thread_attach,
+                detach: fake_thread_detach,
+            },
+            fake_domain_get,
+        )
+    }
+
+    #[test]
+    fn attachment_only_attaches_and_detaches_threads_owned_by_cognac() {
+        FAKE_THREAD_STATE.with(|state| {
+            *state.borrow_mut() = FakeThreadState {
+                current: 0xb000,
+                ..FakeThreadState::default()
+            };
+        });
+        {
+            let attachment = fake_thread_attachment().unwrap();
+            assert!(!attachment.attached_here());
+        }
+        FAKE_THREAD_STATE.with(|state| {
+            let state = state.borrow();
+            assert_eq!(state.attach_calls, 0);
+            assert_eq!(state.detach_calls, 0);
+            assert_eq!(state.current, 0xb000);
+        });
+
+        FAKE_THREAD_STATE.with(|state| *state.borrow_mut() = FakeThreadState::default());
+        {
+            let outer = fake_thread_attachment().unwrap();
+            assert!(outer.attached_here());
+            {
+                let nested = fake_thread_attachment().unwrap();
+                assert!(!nested.attached_here());
+            }
+            FAKE_THREAD_STATE.with(|state| assert_eq!(state.borrow().detach_calls, 0));
+        }
+        FAKE_THREAD_STATE.with(|state| {
+            let state = state.borrow();
+            assert_eq!(state.attach_calls, 1);
+            assert_eq!(state.detach_calls, 1);
+            assert_eq!(state.current, 0);
+        });
+    }
+
+    #[test]
+    fn failed_thread_attachment_does_not_detach_or_call_runtime_apis() {
+        FAKE_THREAD_STATE.with(|state| {
+            *state.borrow_mut() = FakeThreadState {
+                domain_is_null: true,
+                ..FakeThreadState::default()
+            };
+        });
+        assert!(fake_thread_attachment()
+            .err()
+            .unwrap()
+            .contains("domain_get returned null"));
+        FAKE_THREAD_STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            assert_eq!(state.attach_calls, 0);
+            state.domain_is_null = false;
+            state.attach_fails = true;
+        });
+        assert!(fake_thread_attachment()
+            .err()
+            .unwrap()
+            .contains("thread_attach returned null"));
+        FAKE_THREAD_STATE.with(|state| {
+            let state = state.borrow();
+            assert_eq!(state.attach_calls, 1);
+            assert_eq!(state.detach_calls, 0);
+        });
+    }
+
+    #[test]
+    fn cognac_owned_thread_is_detached_during_unwinding() {
+        FAKE_THREAD_STATE.with(|state| *state.borrow_mut() = FakeThreadState::default());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _attachment = fake_thread_attachment().unwrap();
+            panic!("exercise attachment cleanup during unwinding");
+        }));
+        assert!(result.is_err());
+        FAKE_THREAD_STATE.with(|state| {
+            let state = state.borrow();
+            assert_eq!(state.attach_calls, 1);
+            assert_eq!(state.detach_calls, 1);
+            assert_eq!(state.current, 0);
+        });
+    }
+
     #[repr(C)]
     struct FakeType {
         name: *const i8,
@@ -2459,6 +2837,10 @@ mod tests {
             attach_wait("", 1, Duration::ZERO),
             Err(Il2CppAttachError::InvalidLibraryName)
         );
+        assert_eq!(
+            wait_for_il2cpp_cancellable("libil2cpp.so", 1, Duration::ZERO, || true),
+            Err(Il2CppAttachError::LifecycleCancelled)
+        );
         assert!(matches!(
             attach_wait("libil2cpp-test-not-loaded.so", 1, Duration::ZERO),
             Err(Il2CppAttachError::LibraryNotLoaded(message))
@@ -2470,11 +2852,15 @@ mod tests {
     fn attach_errors_classify_permanent_and_transient_failures() {
         assert!(Il2CppAttachError::LibraryNotLoaded("libil2cpp.so".into()).is_retryable());
         assert!(
+            Il2CppAttachError::ThreadAttachmentFailed("thread attach failed".into()).is_retryable()
+        );
+        assert!(
             Il2CppAttachError::PublicMappingUnavailable("public list pending".into())
                 .is_retryable()
         );
         assert!(Il2CppAttachError::RuntimeNotInitialized("libil2cpp.so".into()).is_retryable());
         assert!(!Il2CppAttachError::InvalidLibraryName.is_retryable());
+        assert!(!Il2CppAttachError::LifecycleCancelled.is_retryable());
         assert!(
             !Il2CppAttachError::LibraryMappedButUnopenable("lookup scope".into()).is_retryable()
         );

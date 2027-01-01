@@ -22,6 +22,7 @@ static ORIGINAL_GET_TOUCH_COUNT: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mu
 static ORIGINAL_GET_MOUSE_BUTTON: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static GET_TOUCH_METHOD: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static GET_TOUCH_METHOD_INFO: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+static UNITY_INPUT_INITIALIZED: AtomicBool = AtomicBool::new(false);
 static HOOK_INSTALL_LOCK: Mutex<()> = Mutex::new(());
 static TOUCH_TRACKER: Mutex<UnityTouchTracker> = Mutex::new(UnityTouchTracker::new());
 static INVALID_SURFACE_DIMENSIONS_LOGGED: AtomicBool = AtomicBool::new(false);
@@ -167,12 +168,16 @@ impl UnityTouchTracker {
 }
 
 pub(crate) fn initialize() -> Result<(), String> {
-    if !sdk::is_il2cpp_ready() {
-        return Err("IL2CPP runtime is not ready".to_owned());
-    }
     let _install_guard = HOOK_INSTALL_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if UNITY_INPUT_INITIALIZED.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let _il2cpp_thread = sdk::attach_current_thread()?;
+    if !sdk::is_il2cpp_ready() {
+        return Err("IL2CPP runtime is not ready".to_owned());
+    }
 
     let input_image = find_input_image().ok_or_else(|| {
         "UnityEngine.Input class was not found in loaded IL2CPP images".to_owned()
@@ -230,6 +235,7 @@ pub(crate) fn initialize() -> Result<(), String> {
         ));
     }
 
+    UNITY_INPUT_INITIALIZED.store(true, Ordering::Release);
     Ok(())
 }
 
