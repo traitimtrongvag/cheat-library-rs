@@ -151,26 +151,21 @@ pub fn try_hook(
 
 pub fn read(addr: *const std::ffi::c_void, buffer: &mut [u8]) -> bool {
     unsafe {
-        crate::includes::kittymemory::mem_read(
-            buffer.as_mut_ptr().cast(),
-            addr,
-            buffer.len(),
-        )
+        crate::includes::kittymemory::mem_read(buffer.as_mut_ptr().cast(), addr, buffer.len())
     }
 }
 
 pub fn write(addr: *mut std::ffi::c_void, buffer: &[u8]) -> bool {
-    unsafe {
-        crate::includes::kittymemory::mem_write(addr, buffer.as_ptr().cast(), buffer.len())
-    }
+    unsafe { crate::includes::kittymemory::mem_write(addr, buffer.as_ptr().cast(), buffer.len()) }
 }
 
 pub fn read_addr(addr: *const std::ffi::c_void, buffer: &mut [u8]) -> bool {
     unsafe {
         let page_size = libc::sysconf(libc::_SC_PAGESIZE) as usize;
         let size = page_size * std::mem::size_of::<usize>();
-        let page_addr = ((addr as usize) - ((addr as usize) % page_size) - page_size) as *mut std::ffi::c_void;
-        
+        let page_addr =
+            ((addr as usize) - ((addr as usize) % page_size) - page_size) as *mut std::ffi::c_void;
+
         if libc::mprotect(
             page_addr,
             size,
@@ -189,8 +184,9 @@ pub fn write_addr(addr: *mut std::ffi::c_void, buffer: &[u8]) -> bool {
     unsafe {
         let page_size = libc::sysconf(libc::_SC_PAGESIZE) as usize;
         let size = page_size * std::mem::size_of::<usize>();
-        let page_addr = ((addr as usize) - ((addr as usize) % page_size) - page_size) as *mut std::ffi::c_void;
-        
+        let page_addr =
+            ((addr as usize) - ((addr as usize) % page_size) - page_size) as *mut std::ffi::c_void;
+
         if libc::mprotect(
             page_addr,
             size,
@@ -209,8 +205,9 @@ pub fn set_writable(addr: *mut std::ffi::c_void) -> bool {
     unsafe {
         let page_size = libc::sysconf(libc::_SC_PAGESIZE) as usize;
         let protect_size = page_size * std::mem::size_of::<usize>();
-        let page_addr = ((addr as usize) - ((addr as usize) % page_size) - page_size) as *mut std::ffi::c_void;
-        
+        let page_addr =
+            ((addr as usize) - ((addr as usize) % page_size) - page_size) as *mut std::ffi::c_void;
+
         libc::mprotect(
             page_addr,
             protect_size,
@@ -223,7 +220,7 @@ pub fn random_string(len: usize) -> String {
     use rand::Rng;
     const CHARSET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     let mut rng = rand::thread_rng();
-    
+
     (0..len)
         .map(|_| {
             let idx = rng.gen_range(0..CHARSET.len());
@@ -277,12 +274,12 @@ pub fn get_end_address(name: &str) -> usize {
         }
 
         let lib_name = parts[5];
-        
+
         if lib_name.ends_with(name) {
             if !found {
                 found = true;
             }
-            
+
             let addr_range: Vec<&str> = parts[0].split('-').collect();
             if let Some(addr_str) = addr_range.get(1) {
                 if let Ok(addr) = usize::from_str_radix(addr_str, 16) {
@@ -314,7 +311,7 @@ pub fn find_pattern(lib: &str, pattern: &str) -> usize {
     if start == 0 {
         return 0;
     }
-    
+
     let end = get_end_address(lib);
     if end == 0 {
         return 0;
@@ -327,20 +324,20 @@ pub fn find_pattern(lib: &str, pattern: &str) -> usize {
     for p_cur in start..end {
         unsafe {
             let cur_byte = *(p_cur as *const u8);
-            
-            if pattern_bytes[cur_pat] == b'?' || 
-               (cur_pat + 1 < pattern_bytes.len() && 
-                pattern_bytes[cur_pat] == b'?' && 
-                pattern_bytes[cur_pat + 1] == b'?') ||
-               cur_byte == get_byte(&pattern_bytes[cur_pat..])
+
+            if pattern_bytes[cur_pat] == b'?'
+                || (cur_pat + 1 < pattern_bytes.len()
+                    && pattern_bytes[cur_pat] == b'?'
+                    && pattern_bytes[cur_pat + 1] == b'?')
+                || cur_byte == get_byte(&pattern_bytes[cur_pat..])
             {
                 if first_match == 0 {
                     first_match = p_cur;
                 }
-                
-                if pattern_bytes[cur_pat] == b'?' && 
-                   cur_pat + 1 < pattern_bytes.len() && 
-                   pattern_bytes[cur_pat + 1] == b'?'
+
+                if pattern_bytes[cur_pat] == b'?'
+                    && cur_pat + 1 < pattern_bytes.len()
+                    && pattern_bytes[cur_pat + 1] == b'?'
                 {
                     cur_pat += 2;
                 } else if pattern_bytes[cur_pat] == b'?' {
@@ -348,15 +345,15 @@ pub fn find_pattern(lib: &str, pattern: &str) -> usize {
                 } else {
                     cur_pat += 2;
                 }
-                
+
                 if cur_pat >= pattern_bytes.len() {
                     return first_match;
                 }
-                
+
                 if cur_pat < pattern_bytes.len() && pattern_bytes[cur_pat] == b' ' {
                     cur_pat += 1;
                 }
-                
+
                 if cur_pat >= pattern_bytes.len() {
                     return first_match;
                 }
@@ -389,29 +386,37 @@ pub fn string_to_offset(s: &str) -> usize {
 pub fn get_android_id(env: &mut JNIEnv, context: JObject) -> Option<String> {
     env.with_local_frame(16, |env| -> jni::errors::Result<Option<String>> {
         let value = (|| {
-            let resolver_result = env.call_method(
-                context,
-                "getContentResolver",
-                "()Landroid/content/ContentResolver;",
-                &[],
-            ).ok()?;
+            let resolver_result = env
+                .call_method(
+                    context,
+                    "getContentResolver",
+                    "()Landroid/content/ContentResolver;",
+                    &[],
+                )
+                .ok()?;
             let resolver = resolver_result.l().ok()?;
-            let settings_secure_class =
-                env.find_class("android/provider/Settings$Secure").ok()?;
+            let settings_secure_class = env.find_class("android/provider/Settings$Secure").ok()?;
             let android_id_key = env.new_string("android_id").ok()?;
-            let result = env.call_static_method(
-                settings_secure_class,
-                "getString",
-                "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;",
-                &[JValue::Object(&resolver), JValue::Object(&android_id_key.into())],
-            ).ok()?;
+            let result = env
+                .call_static_method(
+                    settings_secure_class,
+                    "getString",
+                    "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;",
+                    &[
+                        JValue::Object(&resolver),
+                        JValue::Object(&android_id_key.into()),
+                    ],
+                )
+                .ok()?;
             let jstring = result.l().ok()?;
             let rust_string: String = env.get_string((&jstring).into()).ok()?.into();
             Some(rust_string)
         })();
         clear_pending_exception(env);
         Ok(value)
-    }).ok().flatten()
+    })
+    .ok()
+    .flatten()
 }
 
 pub fn get_device_model(env: &mut JNIEnv) -> Option<String> {
@@ -427,7 +432,9 @@ pub fn get_device_model(env: &mut JNIEnv) -> Option<String> {
         })();
         clear_pending_exception(env);
         Ok(value)
-    }).ok().flatten()
+    })
+    .ok()
+    .flatten()
 }
 
 pub fn get_device_brand(env: &mut JNIEnv) -> Option<String> {
@@ -443,7 +450,9 @@ pub fn get_device_brand(env: &mut JNIEnv) -> Option<String> {
         })();
         clear_pending_exception(env);
         Ok(value)
-    }).ok().flatten()
+    })
+    .ok()
+    .flatten()
 }
 
 pub fn get_device_unique_identifier(env: &mut JNIEnv, uuid: &str) -> Option<String> {
@@ -454,15 +463,19 @@ pub fn get_device_unique_identifier(env: &mut JNIEnv, uuid: &str) -> Option<Stri
             let jbyte_array = env.new_byte_array(bytes.len() as i32).ok()?;
             env.set_byte_array_region(&jbyte_array, 0, unsafe {
                 std::slice::from_raw_parts(bytes.as_ptr() as *const i8, bytes.len())
-            }).ok()?;
-            let uuid_result = env.call_static_method(
-                uuid_class,
-                "nameUUIDFromBytes",
-                "([B)Ljava/util/UUID;",
-                &[JValue::Object(&jbyte_array.into())],
-            ).ok()?;
+            })
+            .ok()?;
+            let uuid_result = env
+                .call_static_method(
+                    uuid_class,
+                    "nameUUIDFromBytes",
+                    "([B)Ljava/util/UUID;",
+                    &[JValue::Object(&jbyte_array.into())],
+                )
+                .ok()?;
             let uuid_obj = uuid_result.l().ok()?;
-            let string_result = env.call_method(uuid_obj, "toString", "()Ljava/lang/String;", &[])
+            let string_result = env
+                .call_method(uuid_obj, "toString", "()Ljava/lang/String;", &[])
                 .ok()?;
             let jstring = string_result.l().ok()?;
             let rust_string: String = env.get_string((&jstring).into()).ok()?.into();
@@ -470,7 +483,9 @@ pub fn get_device_unique_identifier(env: &mut JNIEnv, uuid: &str) -> Option<Stri
         })();
         clear_pending_exception(env);
         Ok(value)
-    }).ok().flatten()
+    })
+    .ok()
+    .flatten()
 }
 
 pub fn calc_md5(s: &str) -> String {

@@ -1,9 +1,8 @@
-
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Write, BufWriter};
-use std::path::PathBuf;
-use jni::JNIEnv;
 use jni::objects::JObject;
+use jni::JNIEnv;
+use std::fs::{File, OpenOptions};
+use std::io::{BufWriter, Read, Write};
+use std::path::PathBuf;
 
 pub struct FileWrapper {
     path: PathBuf,
@@ -11,9 +10,8 @@ pub struct FileWrapper {
 
 impl FileWrapper {
     pub fn new(env: &mut JNIEnv, context: JObject, relative_path: &str) -> Result<Self, String> {
-        let result = env.with_local_frame(
-            16,
-            |env| -> jni::errors::Result<Result<PathBuf, String>> {
+        let result =
+            env.with_local_frame(16, |env| -> jni::errors::Result<Result<PathBuf, String>> {
                 let path = (|| {
                     let files_dir_result = env
                         .call_method(context, "getFilesDir", "()Ljava/io/File;", &[])
@@ -22,12 +20,7 @@ impl FileWrapper {
                         .l()
                         .map_err(|e| format!("Failed to convert to object: {e}"))?;
                     let path_result = env
-                        .call_method(
-                            file_object,
-                            "getAbsolutePath",
-                            "()Ljava/lang/String;",
-                            &[],
-                        )
+                        .call_method(file_object, "getAbsolutePath", "()Ljava/lang/String;", &[])
                         .map_err(|e| format!("Failed to call getAbsolutePath: {e}"))?;
                     let jpath = path_result
                         .l()
@@ -41,8 +34,7 @@ impl FileWrapper {
                     Ok(full_path)
                 })();
                 Ok(path)
-            },
-        );
+            });
         if result.is_err() || matches!(&result, Ok(Err(_))) {
             if env.exception_check().unwrap_or(false) {
                 let _ = env.exception_clear();

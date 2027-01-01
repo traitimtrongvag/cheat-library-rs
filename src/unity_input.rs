@@ -6,7 +6,7 @@ use crate::includes::il2cpp_sdk as sdk;
 use crate::includes::tools::obfuscation::obfstr;
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 const INPUT_NAMESPACE: &str = "UnityEngine";
@@ -22,8 +22,10 @@ static ORIGINAL_GET_TOUCH_COUNT: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mu
 static ORIGINAL_GET_MOUSE_BUTTON: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static GET_TOUCH_METHOD: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static GET_TOUCH_METHOD_INFO: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+static UNITY_INPUT_INITIALIZED: AtomicBool = AtomicBool::new(false);
 static HOOK_INSTALL_LOCK: Mutex<()> = Mutex::new(());
 static TOUCH_TRACKER: Mutex<UnityTouchTracker> = Mutex::new(UnityTouchTracker::new());
+static INVALID_SURFACE_DIMENSIONS_LOGGED: AtomicBool = AtomicBool::new(false);
 
 type GetTouchCountFn = unsafe extern "C" fn(*const c_void) -> i32;
 type GetMouseButtonFn = unsafe extern "C" fn(i32, *const c_void) -> bool;
@@ -165,17 +167,21 @@ impl UnityTouchTracker {
     }
 }
 
-pub(crate) fn initialize() {
-    if !sdk::is_il2cpp_ready() {
-        return;
-    }
+pub(crate) fn initialize() -> Result<(), String> {
     let _install_guard = HOOK_INSTALL_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if UNITY_INPUT_INITIALIZED.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let _il2cpp_thread = sdk::attach_current_thread()?;
+    if !sdk::is_il2cpp_ready() {
+        return Err("IL2CPP runtime is not ready".to_owned());
+    }
 
-    let Some(input_image) = find_input_image() else {
-        return;
-    };
+    let input_image = find_input_image().ok_or_else(|| {
+        "UnityEngine.Input class was not found in loaded IL2CPP images".to_owned()
+    })?;
 
     let touch_count = resolve_method(&input_image, "get_touchCount", 0);
     let mouse_button = resolve_method(&input_image, "GetMouseButton", 1);
@@ -187,10 +193,11 @@ pub(crate) fn initialize() {
         "GetTouch",
         1,
     );
+
     if let Some(address) =
         mouse_button.filter(|_| ORIGINAL_GET_MOUSE_BUTTON.load(Ordering::Acquire).is_null())
     {
-        install_hook(
+        let _ = install_hook(
             "GetMouseButton",
             address,
             hooked_get_mouse_button as *const () as *mut c_void,
@@ -209,14 +216,33 @@ pub(crate) fn initialize() {
                 count_address,
                 hooked_get_touch_count as *const () as *mut c_void,
                 &ORIGINAL_GET_TOUCH_COUNT,
-            );
+            )?;
         }
+    } else {
+        let mut missing = Vec::new();
+        if touch_count.is_none() {
+            missing.push("get_touchCount method");
+        }
+        if get_touch.is_none() {
+            missing.push("GetTouch method");
+        }
+        if get_touch_info.is_none() {
+            missing.push("GetTouch metadata");
+        }
+        return Err(format!(
+            "required UnityEngine.Input members could not be resolved: {}",
+            missing.join(", ")
+        ));
     }
+
+    UNITY_INPUT_INITIALIZED.store(true, Ordering::Release);
+    Ok(())
 }
 
 fn find_input_image() -> Option<String> {
     let images = sdk::get_loaded_image_names();
     if images.is_empty() {
+        log::warn!("[unity-input] no loaded IL2CPP images were available for class discovery");
         return None;
     }
 
@@ -225,8 +251,16 @@ fn find_input_image() -> Option<String> {
         if sdk::get_class_if_exists(image, INPUT_NAMESPACE, INPUT_CLASS).is_none() {
             continue;
         }
-        let methods = sdk::get_class_method_signatures(image, INPUT_NAMESPACE, INPUT_CLASS)
-            .unwrap_or_default();
+        let Some(methods) = sdk::get_class_method_signatures(image, INPUT_NAMESPACE, INPUT_CLASS)
+        else {
+            log::warn!(
+                "[unity-input] found {}.{} in {image}, but its method signatures are unavailable",
+                INPUT_NAMESPACE,
+                INPUT_CLASS
+            );
+            input_classes.push((image.clone(), false));
+            continue;
+        };
         let has_expected_methods = [
             ("get_touchCount", 0),
             ("GetMouseButton", 1),
@@ -252,6 +286,12 @@ fn find_input_image() -> Option<String> {
         return Some(image);
     }
 
+    log::warn!(
+        "[unity-input] class {}.{} was not found in {} loaded IL2CPP images",
+        INPUT_NAMESPACE,
+        INPUT_CLASS,
+        images.len()
+    );
     None
 }
 
@@ -270,21 +310,22 @@ fn install_hook(
     address: *mut c_void,
     replacement: *mut c_void,
     original: &'static AtomicPtr<c_void>,
-) {
+) -> Result<(), String> {
     match unsafe {
         crate::includes::macros::hook_address_with_original(address as usize, replacement)
     } {
         Ok(original_function) => {
             original.store(original_function.as_ptr(), Ordering::Release);
+            Ok(())
         }
         Err(error) => {
+            let error = error.to_string();
             log::error!(
-                "{}{}{}{}",
-                obfstr!("[unity-input] failed to install UnityEngine.Input."),
-                name,
-                obfstr!(" hook: "),
-                error
+                "{} {}: {error}",
+                obfstr!("[unity-input] failed to install UnityEngine.Input hook"),
+                name
             );
+            Err(format!("failed to install {name} hook: {error}"))
         }
     }
 }
@@ -300,6 +341,7 @@ unsafe extern "C" fn hooked_get_touch_count(method_info: *const c_void) -> i32 {
     }
     let original: GetTouchCountFn = unsafe { std::mem::transmute(original) };
     let count = unsafe { original(method_info) };
+    let height = crate::hooks::surface_height();
     let wants_capture = crate::imgui_api::unity_input_wants_capture_mouse();
     if count <= 0 {
         cancel_unity_touch();
@@ -318,8 +360,10 @@ unsafe extern "C" fn hooked_get_touch_count(method_info: *const c_void) -> i32 {
     }
     let get_touch: GetTouchFn = unsafe { std::mem::transmute(touch_method) };
     let touch = unsafe { get_touch(0, touch_method_info) };
-    let height = crate::hooks::surface_height();
     if height <= 0 {
+        if !INVALID_SURFACE_DIMENSIONS_LOGGED.swap(true, Ordering::AcqRel) {
+            log::error!("[unity-input] dropping touch sample: invalid surface_height={height}");
+        }
         cancel_unity_touch();
         return if wants_capture { 0 } else { count };
     }
@@ -379,9 +423,7 @@ fn cancel_unity_touch() {
 
 fn queue_unity_touch_event(event: UnityTouchEvent) -> Result<bool, String> {
     match event {
-        UnityTouchEvent::Down(point) => {
-            crate::hooks::queue_touch_event(TouchEvent::Down(point))
-        }
+        UnityTouchEvent::Down(point) => crate::hooks::queue_touch_event(TouchEvent::Down(point)),
         UnityTouchEvent::Move(point) => {
             crate::hooks::queue_touch_event(TouchEvent::Move(std::slice::from_ref(&point)))
         }

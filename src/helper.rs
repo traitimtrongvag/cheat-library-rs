@@ -25,8 +25,16 @@ pub(crate) unsafe fn initialize(vm: *mut jni::sys::JavaVM) -> Result<(), String>
 
     let vm_handle =
         unsafe { JavaVM::from_raw(vm) }.map_err(|error| format!("invalid JavaVM: {error}"))?;
-    JVM.set(vm_handle)
-        .map_err(|_| "media-volume helper JavaVM initialization raced".to_owned())
+    match JVM.set(vm_handle) {
+        Ok(()) => Ok(()),
+        Err(_) => match JVM.get() {
+            Some(existing) if existing.get_java_vm_pointer() == vm => Ok(()),
+            Some(_) => {
+                Err("media-volume helper was initialized with a different JavaVM".to_owned())
+            }
+            None => Err("media-volume helper JavaVM initialization raced".to_owned()),
+        },
+    }
 }
 
 pub(crate) fn media_volume_change() -> Option<VolumeChange> {
@@ -60,7 +68,7 @@ fn read_media_volume() -> Result<i32, String> {
         Ok(mut env) => read_media_volume_with_env(&mut env),
         Err(_) => {
             let mut env = vm
-                .attach_current_thread_permanently()
+                .attach_current_thread()
                 .map_err(|error| format!("could not attach render thread to JNI: {error}"))?;
             read_media_volume_with_env(&mut env)
         }

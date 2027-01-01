@@ -93,6 +93,6 @@ integration outside the reusable widget API.
 - The existing Rust convenience functions are a low-level façade, not yet a
   complete reusable widget API. Review their validation and frame/thread
   preconditions before expanding them.
-- Legacy helper files such as `ImguiPP.*`, `Call_ImGui.h`, `Themes.h`, and
-  `Touch.h` are not part of the current build list or Rust API call path. Audit
-  their provenance and consumers before porting or removing them.
+- `build.rs` selects the exact vendored ImGui and backend sources used by the
+  library. Keep changes to that list and the wrapper ABI aligned with the Rust
+  bindings and the supported Android build targets.

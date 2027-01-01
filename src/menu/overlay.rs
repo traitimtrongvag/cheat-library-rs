@@ -11,6 +11,7 @@ struct Overlay {
     context: Context,
     icon_font: FontId,
     scale: f32,
+    last_render_error: Option<String>,
 }
 
 pub(crate) struct OverlayIntegration {
@@ -81,12 +82,12 @@ impl crate::integration::NativeIntegration for OverlayIntegration {
         }
 
         let context = Context::new(0, 0).map_err(|error| error.to_string())?;
-        let (icon_font, scale) =
-            configure_context(density).map_err(|error| error.to_string())?;
+        let (icon_font, scale) = configure_context(density).map_err(|error| error.to_string())?;
         self.overlay = Some(Overlay {
             context,
             icon_font,
             scale,
+            last_render_error: None,
         });
         Ok(())
     }
@@ -101,18 +102,19 @@ impl crate::integration::NativeIntegration for OverlayIntegration {
             return;
         }
         match overlay.context.frame(width, height, |ui| {
-            super::main::render(
-                ui,
-                width,
-                height,
-                overlay.scale,
-                overlay.icon_font,
-            )
+            super::main::render(ui, width, height, overlay.scale, overlay.icon_font)
         }) {
-            Ok(bounds) => crate::integration::set_touch_capture_rect(bounds),
+            Ok(bounds) => {
+                overlay.last_render_error = None;
+                crate::integration::set_touch_capture_rect(bounds);
+            }
             Err(error) => {
                 crate::integration::set_touch_capture_rect(None);
-                log::error!("{}: {}", obfstr!("Unable to render ImGui overlay"), error);
+                let error = error.to_string();
+                if overlay.last_render_error.as_deref() != Some(error.as_str()) {
+                    log::error!("{}: {}", obfstr!("Unable to render ImGui overlay"), error);
+                    overlay.last_render_error = Some(error);
+                }
             }
         }
     }

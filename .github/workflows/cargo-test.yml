@@ -26,5 +26,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes libclang-dev
 
+      - name: Run Zygisk packaging regression tests
+        run: bash tests/package-zygisk.sh
+
       - name: Run unit tests
         run: cargo test --target x86_64-unknown-linux-gnu --features host-tests

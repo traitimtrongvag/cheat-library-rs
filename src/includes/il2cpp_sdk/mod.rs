@@ -2,6 +2,7 @@
 
 pub mod il2cpp;
 pub mod il2cpp_types;
+pub mod mapping;
 pub mod matrix4x4;
 pub mod quaternion;
 pub mod rect;
@@ -12,6 +13,7 @@ pub mod vint3;
 
 pub use il2cpp::*;
 pub use il2cpp_types::*;
+pub use mapping::*;
 pub use matrix4x4::Matrix4x4;
 pub use quaternion::{Quaternion, DEG2RAD, RAD2DEG};
 pub use rect::Rect;

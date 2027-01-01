@@ -27,7 +27,9 @@ fn pos_of_char(chr: u8) -> Result<u32, Base64Error> {
         b'0'..=b'9' => Ok((chr - b'0' + 52) as u32),
         b'+' | b'-' => Ok(62),
         b'/' | b'_' => Ok(63),
-        _ => Err(Base64Error("Input is not valid base64-encoded data.".to_string())),
+        _ => Err(Base64Error(
+            "Input is not valid base64-encoded data.".to_string(),
+        )),
     }
 }
 
@@ -53,7 +55,11 @@ fn insert_linebreaks(s: String, distance: usize) -> String {
 pub fn base64_encode(bytes_to_encode: &[u8], url: bool) -> String {
     let len_encoded = (bytes_to_encode.len() + 2) / 3 * 4;
     let trailing_char = if url { b'.' } else { b'=' };
-    let base64_chars = if url { BASE64_CHARS_URL } else { BASE64_CHARS_STANDARD };
+    let base64_chars = if url {
+        BASE64_CHARS_URL
+    } else {
+        BASE64_CHARS_STANDARD
+    };
 
     let mut ret = String::with_capacity(len_encoded);
     let in_len = bytes_to_encode.len();
@@ -65,13 +71,15 @@ pub fn base64_encode(bytes_to_encode: &[u8], url: bool) -> String {
         if pos + 1 < in_len {
             ret.push(
                 base64_chars[(((bytes_to_encode[pos] & 0x03) << 4)
-                    + ((bytes_to_encode[pos + 1] & 0xf0) >> 4)) as usize] as char,
+                    + ((bytes_to_encode[pos + 1] & 0xf0) >> 4))
+                    as usize] as char,
             );
 
             if pos + 2 < in_len {
                 ret.push(
                     base64_chars[(((bytes_to_encode[pos + 1] & 0x0f) << 2)
-                        + ((bytes_to_encode[pos + 2] & 0xc0) >> 6)) as usize] as char,
+                        + ((bytes_to_encode[pos + 2] & 0xc0) >> 6))
+                        as usize] as char,
                 );
                 ret.push(base64_chars[(bytes_to_encode[pos + 2] & 0x3f) as usize] as char);
             } else {
@@ -109,22 +117,16 @@ pub fn base64_decode(encoded_string: &str, remove_linebreaks: bool) -> Result<St
 
     while pos < length_of_string {
         let bytes = encoded_string.as_bytes();
-        
+
         let pos_of_char_1 = pos_of_char(bytes[pos + 1])?;
 
         ret.push((((pos_of_char(bytes[pos])?) << 2) + ((pos_of_char_1 & 0x30) >> 4)) as u8);
 
-        if pos + 2 < length_of_string
-            && bytes[pos + 2] != b'='
-            && bytes[pos + 2] != b'.'
-        {
+        if pos + 2 < length_of_string && bytes[pos + 2] != b'=' && bytes[pos + 2] != b'.' {
             let pos_of_char_2 = pos_of_char(bytes[pos + 2])?;
             ret.push((((pos_of_char_1 & 0x0f) << 4) + ((pos_of_char_2 & 0x3c) >> 2)) as u8);
 
-            if pos + 3 < length_of_string
-                && bytes[pos + 3] != b'='
-                && bytes[pos + 3] != b'.'
-            {
+            if pos + 3 < length_of_string && bytes[pos + 3] != b'=' && bytes[pos + 3] != b'.' {
                 ret.push((((pos_of_char_2 & 0x03) << 6) + pos_of_char(bytes[pos + 3])?) as u8);
             }
         }

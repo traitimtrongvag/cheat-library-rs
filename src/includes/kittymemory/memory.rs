@@ -209,7 +209,11 @@ fn read_maps() -> Result<Vec<ProcMap>, MemoryError> {
 }
 
 pub fn get_all_maps() -> Vec<ProcMap> {
-    read_maps().unwrap_or_default()
+    try_get_all_maps().unwrap_or_default()
+}
+
+pub fn try_get_all_maps() -> Result<Vec<ProcMap>, MemoryError> {
+    read_maps()
 }
 
 pub fn get_maps_by_name(name: &str) -> Vec<ProcMap> {

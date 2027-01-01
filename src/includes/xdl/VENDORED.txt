@@ -1,0 +1,8 @@
+xDL upstream
+Commit: 1e0b6254165a2ddcbd32f77a371700c69155acf8
+Release: v2.4.0
+License: MIT (LICENSE)
+Source: https://github.com/hexhacking/xDL/tree/1e0b6254165a2ddcbd32f77a371700c69155acf8
+Build note: xdl_linker.c, xdl_iterate.c, and xdl_lzma.c are not compiled.
+xdl_public_stubs.c disables full-path probing and debugdata decompression;
+force-loading, private Bionic linker access, and xDL iteration are unavailable.

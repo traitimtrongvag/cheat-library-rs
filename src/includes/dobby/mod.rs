@@ -39,7 +39,10 @@ unsafe extern "C" {
         origin_func: *mut dobby_dummy_func_t,
     ) -> c_int;
 
-    pub fn DobbySymbolResolver(image_name: *const c_char, symbol_name: *const c_char) -> *mut c_void;
+    pub fn DobbySymbolResolver(
+        image_name: *const c_char,
+        symbol_name: *const c_char,
+    ) -> *mut c_void;
 
     pub fn DobbyInstrument(
         address: *mut c_void,

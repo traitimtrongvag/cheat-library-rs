@@ -1,6 +1,7 @@
 // Builds the Android C++ boundary, selects the matching Dobby archive, and
 // generates the Rust declarations for the wrapper's exported functions.
 use std::env;
+use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -8,8 +9,12 @@ fn main() {
     let target = env::var("TARGET").expect("Cargo did not provide TARGET");
     let target_os =
         env::var("CARGO_CFG_TARGET_OS").expect("Cargo did not provide CARGO_CFG_TARGET_OS");
+    let zygisk_enabled = env::var_os("CARGO_FEATURE_ZYGISK").is_some();
 
     if target_os != "android" {
+        if zygisk_enabled {
+            panic!("The zygisk feature requires an Android target");
+        }
         if env::var_os("CARGO_FEATURE_HOST_TESTS").is_none() {
             panic!("Unsupported Android ABI for Dobby: {target}");
         }
@@ -98,21 +103,51 @@ fn main() {
         build.define("IMGUI_IMPL_OPENGL_ES3", None);
     }
 
+    if zygisk_enabled {
+        let out_dir = PathBuf::from(env::var("OUT_DIR").expect("Cargo did not provide OUT_DIR"));
+        let header_path = PathBuf::from("src/zygisk/Zygisk.hpp");
+        // NDK Clang rejects two declaration-attribute placements in the
+        // reference header; adjust only the generated copy, not the source.
+        let header = fs::read_to_string(&header_path)
+            .expect("Unable to read the reference Zygisk API header")
+            .replace("\r\n", "\n");
+        let incompatible = "[[gnu::visibility(\"default\")]] [[gnu::used]]\nextern \"C\" void";
+        let compatible = "extern \"C\" [[gnu::visibility(\"default\")]] [[gnu::used]] void";
+        if header.matches(incompatible).count() != 2 {
+            panic!("Unexpected declaration layout in the reference Zygisk API header");
+        }
+        fs::write(
+            out_dir.join("Zygisk.hpp"),
+            header.replace(incompatible, compatible),
+        )
+        .expect("Unable to write the NDK-compatible Zygisk API header");
+
+        for file in ["src/zygisk/Zygisk.hpp", "src/zygisk/bridge.cpp"] {
+            println!("cargo:rerun-if-changed={file}");
+        }
+        build
+            .include(&out_dir)
+            .include("src/zygisk")
+            .file("src/zygisk/bridge.cpp");
+    }
+
     if env::var_os("CARGO_FEATURE_XDL").is_some() {
         let mut xdl = cc::Build::new();
         xdl.cpp(false)
             .flag("-std=c99")
             .flag("-fPIC")
+            .define("XDL_COGNAC_PUBLIC_MAPPING_ONLY", None)
             .include("src/includes/xdl");
         xdl.target(&target);
         for file in [
             "src/includes/xdl/xdl.c",
-            "src/includes/xdl/xdl_iterate.c",
-            "src/includes/xdl/xdl_linker.c",
-            "src/includes/xdl/xdl_lzma.c",
+            "src/includes/xdl/xdl_public_stubs.c",
             "src/includes/xdl/xdl_util.c",
         ] {
             xdl.file(file);
+            println!("cargo:rerun-if-changed={file}");
+        }
+        for file in ["src/includes/xdl/LICENSE", "src/includes/xdl/VENDORED.txt"] {
             println!("cargo:rerun-if-changed={file}");
         }
         xdl.compile("xdl");

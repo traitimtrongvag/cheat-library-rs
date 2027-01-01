@@ -31,14 +31,10 @@ impl MonoString {
     pub fn set_mono_string(&mut self, s: &str) {
         self.length = s.len() as i32;
         let utf16: Vec<u16> = s.encode_utf16().collect();
-        
+
         unsafe {
             let chars_ptr = self.get_chars_mut();
-            std::ptr::copy_nonoverlapping(
-                utf16.as_ptr(),
-                chars_ptr,
-                self.length as usize,
-            );
+            std::ptr::copy_nonoverlapping(utf16.as_ptr(), chars_ptr, self.length as usize);
         }
     }
 }
@@ -53,38 +49,35 @@ pub fn utf16le_to_utf8(u16str: &[u16]) -> String {
     } else {
         u16str
     };
-    
+
     String::from_utf16_lossy(data)
 }
 
 pub fn utf16be_to_utf8(u16str: &[u16]) -> String {
-    let start = if !u16str.is_empty() && u16str[0] == 0xFFFE { 1 } else { 0 };
-    
-    let swapped: Vec<u16> = u16str[start..]
-        .iter()
-        .map(|&c| c.swap_bytes())
-        .collect();
-    
+    let start = if !u16str.is_empty() && u16str[0] == 0xFFFE {
+        1
+    } else {
+        0
+    };
+
+    let swapped: Vec<u16> = u16str[start..].iter().map(|&c| c.swap_bytes()).collect();
+
     String::from_utf16_lossy(&swapped)
 }
 
 pub fn utf8_to_utf16le(u8str: &str, add_bom: bool) -> Vec<u16> {
-    let mut result: Vec<u16> = if add_bom {
-        vec![0xFEFF]
-    } else {
-        Vec::new()
-    };
-    
+    let mut result: Vec<u16> = if add_bom { vec![0xFEFF] } else { Vec::new() };
+
     result.extend(u8str.encode_utf16());
     result
 }
 
 pub fn utf8_to_utf16be(u8str: &str, add_bom: bool) -> Vec<u16> {
     let mut result = utf8_to_utf16le(u8str, add_bom);
-    
+
     for c in &mut result {
         *c = c.swap_bytes();
     }
-    
+
     result
 }

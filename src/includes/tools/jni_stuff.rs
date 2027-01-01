@@ -51,11 +51,30 @@ const NATIVE_ABI: &str = "x86_64";
 const NATIVE_ABI: &str = std::env::consts::ARCH;
 
 pub fn init_jvm(vm: &JavaVM) {
-    match unsafe { JavaVM::from_raw(vm.get_java_vm_pointer()) } {
-        Ok(vm) => {
-            let _ = JVM.set(vm);
-        }
-        Err(error) => log::error!("{}: {}", obfstr!("Unable to initialize JNI helpers"), error),
+    if let Err(error) = initialize_jvm(vm) {
+        log::error!("{}: {}", obfstr!("Unable to initialize JNI helpers"), error);
+    }
+}
+
+pub(crate) fn initialize_jvm(vm: &JavaVM) -> Result<(), String> {
+    let vm_handle = unsafe { JavaVM::from_raw(vm.get_java_vm_pointer()) }
+        .map_err(|error| format!("invalid JavaVM: {error}"))?;
+
+    if let Some(existing) = JVM.get() {
+        return if existing.get_java_vm_pointer() == vm.get_java_vm_pointer() {
+            Ok(())
+        } else {
+            Err("JNI helpers were initialized with a different JavaVM".to_owned())
+        };
+    }
+
+    match JVM.set(vm_handle) {
+        Ok(()) => Ok(()),
+        Err(_) => match JVM.get() {
+            Some(existing) if existing.get_java_vm_pointer() == vm.get_java_vm_pointer() => Ok(()),
+            Some(_) => Err("JNI helpers were initialized with a different JavaVM".to_owned()),
+            None => Err("JNI helpers were initialized concurrently".to_owned()),
+        },
     }
 }
 
@@ -124,9 +143,7 @@ fn with_android_env<T>(
     let mut guard = vm
         .attach_current_thread()
         .map_err(|error| format!("Unable to attach current thread to the JavaVM: {error}"))?;
-    let result = guard.with_local_frame(64, |env| {
-        operation(env).map_err(AndroidJniError)
-    });
+    let result = guard.with_local_frame(64, |env| operation(env).map_err(AndroidJniError));
     match result {
         Ok(value) => Ok(value),
         Err(error) => {
@@ -255,10 +272,7 @@ pub fn write_clipboard(text: &str) -> Result<(), String> {
     })
 }
 
-pub fn show_soft_keyboard_input(
-    env: &mut JNIEnv<'_>,
-    view: &JObject<'_>,
-) -> Result<bool, String> {
+pub fn show_soft_keyboard_input(env: &mut JNIEnv<'_>, view: &JObject<'_>) -> Result<bool, String> {
     with_local_frame(env, |env| {
         if view.is_null() {
             return Err("A host View is required to show the soft keyboard".to_owned());
@@ -304,10 +318,7 @@ pub fn show_soft_keyboard_input(
     })
 }
 
-pub fn hide_soft_keyboard_input(
-    env: &mut JNIEnv<'_>,
-    view: &JObject<'_>,
-) -> Result<bool, String> {
+pub fn hide_soft_keyboard_input(env: &mut JNIEnv<'_>, view: &JObject<'_>) -> Result<bool, String> {
     with_local_frame(env, |env| {
         if view.is_null() {
             return Err("A host View is required to hide the soft keyboard".to_owned());
@@ -357,12 +368,7 @@ pub fn get_android_package_info() -> Result<AndroidPackageInfo, String> {
     with_android_env(|env| {
         let context = application_context(env)?;
         let package_name_object = env
-            .call_method(
-                &context,
-                "getPackageName",
-                "()Ljava/lang/String;",
-                &[],
-            )
+            .call_method(&context, "getPackageName", "()Ljava/lang/String;", &[])
             .and_then(|value| value.l())
             .map_err(|error| error.to_string())?;
         let package_name: String = env

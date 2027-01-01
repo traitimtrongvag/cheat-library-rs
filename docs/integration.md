@@ -6,6 +6,38 @@ hook startup. The helper uses Android's `ActivityThread`/`AudioManager` APIs;
 volume sampling begins on the render path and records the first successful
 value as a baseline, so startup alone does not open or close the menu.
 
+## Initialization and component boundaries
+
+The ordinary JNI and optional Zygisk entry points feed the same gated native
+initialization coordinator. It starts Dobby hook installation and EGL
+integration independently from IL2CPP discovery. The EGL swap hook initializes
+and renders the overlay on the render thread; IL2CPP discovery can retry or
+remain unavailable without preventing that path from running.
+
+KittyMemory discovers and validates `libil2cpp.so` mappings. On Android,
+Cognac matches the discovered base against public `dl_iterate_phdr` entries,
+uses xDL's `xdl_open2` to open that already-loaded image, then resolves
+exports with `xdl_sym`. The Rust SDK validates its required function table and
+checks for a non-null IL2CPP domain before reporting readiness. Mapping,
+exports, and SDK readiness remain separately observable through
+`il2cpp_readiness_diagnostics()`. A mapping or xDL handle alone is not SDK
+readiness.
+
+Dobby owns native hook installation; xDL is only the symbol-resolution
+backend. Unity input hooks are attempted after the SDK is ready and are
+independent of Dobby's Android window/EGL hooks. The Unity hooks suppress
+Unity's legacy touch or mouse input while ImGui captures the pointer; they do
+not acquire Android input or change host event dispatch. Hook and IL2CPP
+failures are available through `runtime_diagnostics()` and
+`il2cpp_readiness_diagnostics()`.
+
+The Zygisk API-v2 adapter preserves its public lifecycle callbacks and filters
+app processes during pre-specialization. User-provided `on_load` callbacks
+retain their original timing; Cognac's JNI helpers and native initialization
+run only after app specialization in a selected process. See
+[Zygisk integration](zygisk.md) for the exact filter format, lifecycle, and
+linker-visibility limitation.
+
 ## Android helpers
 
 The Rust API exposes `get_android_package_info()` for the app package and
@@ -121,6 +153,8 @@ and version.
    process hooks remain present but inactive; keep the shared library loaded
    for the rest of the process lifetime.
 
-The Android `libandroid.so` and `libEGL.so` hook paths are currently resolved
-using their 64-bit system paths. Build targets are selected in `build.rs`;
-actual availability and behavior still depend on the Android device/runtime.
+Build targets are selected in `build.rs`; actual availability and behavior
+still depend on the Android device/runtime. xDL resolution is limited to
+already-loaded images visible through public program-header enumeration.
+Cognac does not access another application's linker namespace or use private
+Android linker APIs.

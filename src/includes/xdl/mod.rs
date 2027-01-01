@@ -14,41 +14,79 @@ pub struct XdlInfo {
     pub dlpi_phnum: usize,
 }
 
+#[cfg(target_os = "android")]
 extern "C" {
-    fn xdl_open(filename: *const c_char, flags: i32) -> *mut c_void;
+    fn xdl_open2(info: *mut libc::dl_phdr_info) -> *mut c_void;
     fn xdl_close(handle: *mut c_void) -> *mut c_void;
     fn xdl_sym(handle: *mut c_void, symbol: *const c_char, symbol_size: *mut usize) -> *mut c_void;
-    fn xdl_dsym(handle: *mut c_void, symbol: *const c_char, symbol_size: *mut usize)
-        -> *mut c_void;
-    fn xdl_addr(addr: *mut c_void, info: *mut XdlInfo, cache: *mut *mut c_void) -> i32;
-    fn xdl_addr_clean(cache: *mut *mut c_void);
 }
 
-pub fn open(filename: &str, force_load: bool) -> Option<*mut c_void> {
-    let filename = CString::new(filename).ok()?;
-    let handle = unsafe { xdl_open(filename.as_ptr(), if force_load { 1 } else { 0 }) };
-    (!handle.is_null()).then_some(handle)
+/// Opens a mapping produced by ordinary public `dl_iterate_phdr`.
+///
+/// This wrapper deliberately has no filename-loading or private-linker path:
+/// callers enumerate public linker mappings themselves and pass one result to
+/// `xdl_open2`. The upstream implementation was pinned at commit
+/// `1e0b6254165a2ddcbd32f77a371700c69155acf8` (v2.4.0).
+pub fn open2(info: &mut libc::dl_phdr_info) -> Option<*mut c_void> {
+    #[cfg(target_os = "android")]
+    {
+        let handle = unsafe { xdl_open2(info) };
+        (!handle.is_null()).then_some(handle)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = info;
+        None
+    }
 }
 
 pub fn close(handle: *mut c_void) -> Option<*mut c_void> {
     if handle.is_null() {
         return None;
     }
-    Some(unsafe { xdl_close(handle) })
+    #[cfg(target_os = "android")]
+    {
+        Some(unsafe { xdl_close(handle) })
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = handle;
+        None
+    }
 }
 
-pub fn symbol(handle: *mut c_void, name: &str, dynamic: bool) -> Option<(*mut c_void, usize)> {
+pub fn symbol(handle: *mut c_void, name: &str) -> Option<(*mut c_void, usize)> {
     if handle.is_null() {
         return None;
     }
     let name = CString::new(name).ok()?;
-    let mut size = 0usize;
-    let address = unsafe {
-        if dynamic {
-            xdl_dsym(handle, name.as_ptr(), &mut size)
-        } else {
-            xdl_sym(handle, name.as_ptr(), &mut size)
-        }
-    };
-    (!address.is_null()).then_some((address, size))
+    #[cfg(target_os = "android")]
+    {
+        let mut size = 0usize;
+        let address = unsafe { xdl_sym(handle, name.as_ptr(), &mut size) };
+        (!address.is_null()).then_some((address, size))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (handle, name);
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_rejects_null_handle() {
+        assert_eq!(close(std::ptr::null_mut()), None);
+    }
+
+    #[test]
+    fn symbol_names_reject_embedded_nuls() {
+        assert_eq!(
+            symbol(std::ptr::NonNull::dangling().as_ptr(), "bad\0name"),
+            None
+        );
+    }
 }
