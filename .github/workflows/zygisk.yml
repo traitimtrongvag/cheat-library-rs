@@ -1,0 +1,152 @@
+name: Build Zygisk modules
+
+on:
+  push:
+    paths:
+      - ".github/workflows/zygisk.yml"
+      - ".cargo/config.toml"
+      - ".gitmodules"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "build.rs"
+      - "src/**"
+      - "scripts/package-zygisk.sh"
+      - "scripts/validate-zygisk-processes.rs"
+      - "tests/package-zygisk.sh"
+      - "processes.conf"
+      - "docs/zygisk.md"
+      - "docs/zygisk-packaging.md"
+  pull_request:
+    paths:
+      - ".github/workflows/zygisk.yml"
+      - ".cargo/config.toml"
+      - ".gitmodules"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "build.rs"
+      - "src/**"
+      - "scripts/package-zygisk.sh"
+      - "scripts/validate-zygisk-processes.rs"
+      - "tests/package-zygisk.sh"
+      - "processes.conf"
+      - "docs/zygisk.md"
+      - "docs/zygisk-packaging.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.abi }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+          - abi: armeabi-v7a
+            target: armv7-linux-androideabi
+          - abi: x86
+            target: i686-linux-android
+          - abi: x86_64
+            target: x86_64-linux-android
+    env:
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - name: Check out Cognac and pinned submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Set up Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+          target: ${{ matrix.target }}
+
+      - name: Set up Android NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r25c
+          add-to-path: false
+
+      - name: Create default process allowlist
+        run: printf '%s\n' 'primary=com.example' > "$RUNNER_TEMP/processes.conf"
+
+      - name: Build and validate ABI library
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          scripts/package-zygisk.sh \
+            --abi "${{ matrix.abi }}" \
+            --process-config "$RUNNER_TEMP/processes.conf" \
+            --output "$RUNNER_TEMP/validate-${{ matrix.abi }}.zip"
+          cp "target/${{ matrix.target }}/release/libcognac.so" \
+            "$RUNNER_TEMP/${{ matrix.abi }}.so"
+
+      - name: Upload validated ABI library
+        uses: actions/upload-artifact@v4
+        with:
+          name: cognac-libcognac-${{ matrix.abi }}
+          path: ${{ runner.temp }}/${{ matrix.abi }}.so
+          if-no-files-found: error
+          retention-days: 14
+
+  package:
+    name: Package multi-ABI module
+    runs-on: ubuntu-latest
+    needs: build
+    timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - name: Check out Cognac and pinned submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Set up Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+
+      - name: Set up Android NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r25c
+          add-to-path: false
+
+      - name: Download all validated ABI libraries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cognac-libcognac-*
+          path: ${{ runner.temp }}/zygisk-libraries
+          merge-multiple: true
+
+      - name: Create shared default process allowlist
+        run: printf '%s\n' 'primary=com.example' > "$RUNNER_TEMP/processes.conf"
+
+      - name: Package and validate the multi-ABI module
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          scripts/package-zygisk.sh \
+            --abi all \
+            --prebuilt-dir "$RUNNER_TEMP/zygisk-libraries" \
+            --process-config "$RUNNER_TEMP/processes.conf" \
+            --output "$RUNNER_TEMP/cognac-zygisk-multi-abi.zip"
+
+      - name: Upload multi-ABI Zygisk module
+        uses: actions/upload-artifact@v4
+        with:
+          name: cognac-zygisk-multi-abi-module
+          path: ${{ runner.temp }}/cognac-zygisk-multi-abi.zip
+          if-no-files-found: error
+          retention-days: 14

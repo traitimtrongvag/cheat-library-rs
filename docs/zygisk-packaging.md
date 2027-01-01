@@ -2,8 +2,10 @@
 
 The package script builds Cognac with the optional `zygisk` feature, verifies
 the shared library's ELF architecture and exported `zygisk_module_entry`, and
-creates a root-layout Magisk module ZIP. It includes `module.prop`,
-`customize.sh`, and the selected `zygisk/<ABI>.so` library. Supply a
+creates a root-layout Magisk module ZIP. A single-ABI ZIP includes
+`module.prop`, `customize.sh`, and its `zygisk/<ABI>.so` library. The
+multi-ABI ZIP includes one library for each supported ABI and selects the
+matching library using Magisk's `ARCH` value during installation. Supply a
 `processes.conf` to enable Cognac in explicitly selected processes; a file at
 the repository root is included automatically, or another file can be selected
 with `--process-config`. Without either file, the module safely initializes no
@@ -43,7 +45,23 @@ with `--abi` and optionally choose an output path with `--output`:
 ```bash
 scripts/package-zygisk.sh --abi x86_64
 scripts/package-zygisk.sh --abi armeabi-v7a --output /tmp/cognac-module.zip
+scripts/package-zygisk.sh --abi all --output /tmp/cognac-multi-abi.zip
 ```
+
+For multi-ABI packaging from previously built libraries, provide a directory
+containing `arm64-v8a.so`, `armeabi-v7a.so`, `x86.so`, and `x86_64.so`:
+
+```bash
+scripts/package-zygisk.sh --abi all --prebuilt-dir /path/to/validated-libraries
+```
+
+Every selected library is checked for its ELF machine and exactly one exported
+`zygisk_module_entry`. The generated archive is checked for its complete file
+layout, file modes, metadata, and ZIP integrity. The `zygisk.yml` workflow
+builds the four targets independently, uploads each validated library, then
+packages and uploads one combined module. Its shared `processes.conf` contains
+the safe placeholder `primary=com.example`; it does not use a local checkout's
+process config.
 
 Configure exact process names in a UTF-8 repository-root `processes.conf`:
 

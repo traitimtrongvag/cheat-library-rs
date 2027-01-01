@@ -3,13 +3,16 @@ set -Eeuo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: scripts/package-zygisk.sh [--abi ABI] [--process-config FILE] [--output ZIP]
+Usage: scripts/package-zygisk.sh [--abi ABI|all] [--prebuilt-dir DIR]
+                                 [--process-config FILE] [--output ZIP]
 
 Build and validate an installable Magisk-app Zygisk module ZIP.
 
 Supported ABIs: arm64-v8a, armeabi-v7a, x86, x86_64
-Default ABI: arm64-v8a
-Default output: dist/cognac-zygisk-<ABI>.zip
+Use --abi all for one module containing all four ABIs.
+Default ABI: arm64-v8a; default output: dist/cognac-zygisk-<ABI>.zip
+The all-ABI output defaults to dist/cognac-zygisk-multi-abi.zip.
+--prebuilt-dir packages <ABI>.so libraries from that directory without rebuilding.
 Repository-root processes.conf is included automatically; without a config file
 the module denies all processes at runtime. --process-config overrides the file.
 EOF
@@ -25,6 +28,7 @@ repo_root="$(cd -- "$script_dir/.." && pwd -P)"
 caller_dir="$PWD"
 
 abi="arm64-v8a"
+prebuilt_dir_input=""
 custom_output=""
 custom_process_config=""
 while (($#)); do
@@ -36,6 +40,15 @@ while (($#)); do
             ;;
         --abi=*)
             abi="${1#*=}"
+            shift
+            ;;
+        --prebuilt-dir)
+            (($# >= 2)) || fail "--prebuilt-dir requires a value"
+            prebuilt_dir_input="$2"
+            shift 2
+            ;;
+        --prebuilt-dir=*)
+            prebuilt_dir_input="${1#*=}"
             shift
             ;;
         --output)
@@ -66,31 +79,53 @@ while (($#)); do
     esac
 done
 
-case "$abi" in
-    arm64-v8a)
-        target="aarch64-linux-android"
-        elf_machine="AArch64"
-        magisk_arch="arm64"
-        ;;
-    armeabi-v7a)
-        target="armv7-linux-androideabi"
-        elf_machine="ARM"
-        magisk_arch="arm"
-        ;;
-    x86)
-        target="i686-linux-android"
-        elf_machine="Intel 80386"
-        magisk_arch="x86"
-        ;;
-    x86_64)
-        target="x86_64-linux-android"
-        elf_machine="Advanced Micro Devices X86-64"
-        magisk_arch="x64"
-        ;;
-    *)
-        fail "unsupported ABI '$abi' (supported: arm64-v8a, armeabi-v7a, x86, x86_64)"
-        ;;
-esac
+abi_target() {
+    case "$1" in
+        arm64-v8a) printf '%s\n' aarch64-linux-android ;;
+        armeabi-v7a) printf '%s\n' armv7-linux-androideabi ;;
+        x86) printf '%s\n' i686-linux-android ;;
+        x86_64) printf '%s\n' x86_64-linux-android ;;
+        *) fail "unsupported ABI '$1' (supported: arm64-v8a, armeabi-v7a, x86, x86_64)" ;;
+    esac
+}
+
+abi_elf_machine() {
+    case "$1" in
+        arm64-v8a) printf '%s\n' AArch64 ;;
+        armeabi-v7a) printf '%s\n' ARM ;;
+        x86) printf '%s\n' 'Intel 80386' ;;
+        x86_64) printf '%s\n' 'Advanced Micro Devices X86-64' ;;
+        *) fail "unsupported ABI '$1' (supported: arm64-v8a, armeabi-v7a, x86, x86_64)" ;;
+    esac
+}
+
+abi_magisk_arch() {
+    case "$1" in
+        arm64-v8a) printf '%s\n' arm64 ;;
+        armeabi-v7a) printf '%s\n' arm ;;
+        x86) printf '%s\n' x86 ;;
+        x86_64) printf '%s\n' x64 ;;
+        *) fail "unsupported ABI '$1' (supported: arm64-v8a, armeabi-v7a, x86, x86_64)" ;;
+    esac
+}
+
+if [[ "$abi" == "all" ]]; then
+    selected_abis=(arm64-v8a armeabi-v7a x86 x86_64)
+else
+    abi_target "$abi" >/dev/null
+    selected_abis=("$abi")
+fi
+
+prebuilt_dir=""
+if [[ -n "$prebuilt_dir_input" ]]; then
+    if [[ "$prebuilt_dir_input" == /* ]]; then
+        prebuilt_dir="$prebuilt_dir_input"
+    else
+        prebuilt_dir="$caller_dir/$prebuilt_dir_input"
+    fi
+    [[ -d "$prebuilt_dir" && -r "$prebuilt_dir" ]] ||
+        fail "prebuilt library directory is not readable: $prebuilt_dir_input"
+fi
 
 process_config_path=""
 root_process_config="$repo_root/processes.conf"
@@ -188,12 +223,13 @@ command -v python3 >/dev/null 2>&1 || fail "python3 is required"
 validate_library() {
     local path="$1"
     local context="$2"
+    local expected_machine="$3"
     local header machine entry_count
 
     header="$("$llvm_readelf" -h "$path")" || fail "unable to inspect $context ELF header: $path"
     machine="$(awk -F: '/Machine:/ { sub(/^[[:space:]]+/, "", $2); print $2; exit }' <<<"$header")"
-    [[ "$machine" == "$elf_machine" ]] ||
-        fail "$context architecture does not match $abi (expected $elf_machine, found ${machine:-unknown})"
+    [[ "$machine" == "$expected_machine" ]] ||
+        fail "$context architecture mismatch (expected $expected_machine, found ${machine:-unknown})"
 
     entry_count="$("$llvm_nm" -D --defined-only "$path" |
         awk '$NF == "zygisk_module_entry" { count++ } END { print count + 0 }')" ||
@@ -203,12 +239,26 @@ validate_library() {
 }
 
 cd "$repo_root"
-printf 'Building Cognac for %s (%s) with the zygisk feature...\n' "$abi" "$target"
-cargo build --release --target "$target" --features zygisk
-
-library="$repo_root/target/$target/release/libcognac.so"
-[[ -f "$library" ]] || fail "build succeeded but shared library is missing: $library"
-validate_library "$library" "build output"
+declare -A libraries
+for selected_abi in "${selected_abis[@]}"; do
+    expected_machine="$(abi_elf_machine "$selected_abi")"
+    if [[ -n "$prebuilt_dir" ]]; then
+        library="$prebuilt_dir/$selected_abi.so"
+        [[ -f "$library" && -r "$library" ]] ||
+            fail "prebuilt library is missing or unreadable for $selected_abi: $library"
+        printf 'Validating prebuilt Cognac library for %s...\n' "$selected_abi"
+    else
+        target="$(abi_target "$selected_abi")"
+        printf 'Building Cognac for %s (%s) with the zygisk feature...\n' "$selected_abi" "$target"
+        cargo build --release --target "$target" --features zygisk ||
+            fail "Cognac build failed for $selected_abi ($target)"
+        library="$repo_root/target/$target/release/libcognac.so"
+        [[ -f "$library" ]] ||
+            fail "build succeeded but shared library is missing for $selected_abi: $library"
+    fi
+    validate_library "$library" "$selected_abi library" "$expected_machine"
+    libraries["$selected_abi"]="$library"
+done
 
 metadata_json="$(cargo metadata --format-version 1 --no-deps)" ||
     fail "cargo metadata failed"
@@ -238,7 +288,11 @@ if [[ -n "$custom_output" ]]; then
     [[ "$custom_output" == /* ]] && output_path="$custom_output" ||
         output_path="$caller_dir/$custom_output"
 else
-    output_path="$repo_root/dist/cognac-zygisk-$abi.zip"
+    if [[ "$abi" == "all" ]]; then
+        output_path="$repo_root/dist/cognac-zygisk-multi-abi.zip"
+    else
+        output_path="$repo_root/dist/cognac-zygisk-$abi.zip"
+    fi
 fi
 output_parent="$(dirname -- "$output_path")"
 output_name="$(basename -- "$output_path")"
@@ -252,16 +306,38 @@ temp_dir="$(mktemp -d "$output_parent/.cognac-zygisk-package.XXXXXX")" ||
     fail "unable to create a temporary package directory in $output_parent"
 stage="$temp_dir/module"
 mkdir -p -- "$stage/zygisk"
-install -m 0644 -- "$library" "$stage/zygisk/$abi.so"
+for selected_abi in "${selected_abis[@]}"; do
+    install -m 0644 -- "${libraries[$selected_abi]}" "$stage/zygisk/$selected_abi.so"
+done
+if [[ "$abi" == "all" ]]; then
+    module_description="Cognac optional Zygisk integration for all supported ABIs"
+else
+    module_description="Cognac optional Zygisk integration for $abi"
+fi
 cat >"$stage/module.prop" <<EOF
 id=cognac_zygisk
 name=Cognac Zygisk
 version=$version
 versionCode=$version_code
 author=Cognac contributors
-description=Cognac optional Zygisk integration for $abi
+description=$module_description
 EOF
-cat >"$stage/customize.sh" <<EOF
+if [[ "$abi" == "all" ]]; then
+    cat >"$stage/customize.sh" <<'EOF'
+case "${ARCH:-}" in
+    arm64) zygisk_library="arm64-v8a.so" ;;
+    arm) zygisk_library="armeabi-v7a.so" ;;
+    x86) zygisk_library="x86.so" ;;
+    x64) zygisk_library="x86_64.so" ;;
+    *) abort "This module does not support device architecture '${ARCH:-unknown}'." ;;
+esac
+if [ ! -r "$MODPATH/zygisk/$zygisk_library" ]; then
+    abort "The Zygisk library for ${ARCH:-unknown} is missing from the installed module."
+fi
+EOF
+else
+    magisk_arch="$(abi_magisk_arch "$abi")"
+    cat >"$stage/customize.sh" <<EOF
 if [ "\${ARCH:-}" != "$magisk_arch" ]; then
     abort "This package targets $abi devices only."
 fi
@@ -269,6 +345,7 @@ if [ ! -r "\$MODPATH/zygisk/$abi.so" ]; then
     abort "The $abi Zygisk library is missing from the installed module."
 fi
 EOF
+fi
 if [[ "$has_process_config" -eq 1 ]]; then
     cat >>"$stage/customize.sh" <<'EOF'
 if [ ! -r "$MODPATH/processes.conf" ]; then
@@ -297,8 +374,10 @@ if [[ -n "$process_config_path" ]]; then
 fi
 
 archive="$temp_dir/module.zip"
-packaged_library="$temp_dir/packaged.so"
-python3 - "$stage" "$archive" "$packaged_library" "$abi" "$version" "$version_code" "$has_process_config" <<'PY'
+packaged_library_dir="$temp_dir/packaged-libraries"
+mkdir -p -- "$packaged_library_dir"
+abi_csv="$(IFS=,; printf '%s' "${selected_abis[*]}")"
+python3 - "$stage" "$archive" "$packaged_library_dir" "$abi_csv" "$version" "$version_code" "$has_process_config" <<'PY'
 import os
 import re
 import shutil
@@ -306,11 +385,12 @@ import stat
 import sys
 import zipfile
 
-stage, archive, packaged_library, abi, version, version_code, has_process_config = sys.argv[1:]
+stage, archive, packaged_library_dir, abi_csv, version, version_code, has_process_config = sys.argv[1:]
+abis = abi_csv.split(",")
 expected = {
     "module.prop",
     "customize.sh",
-    f"zygisk/{abi}.so",
+    *(f"zygisk/{abi}.so" for abi in abis),
 }
 if has_process_config == "1":
     expected.add("processes.conf")
@@ -386,16 +466,24 @@ with zipfile.ZipFile(archive, "r") as package:
         actual_mode = (info.external_attr >> 16) & 0o777
         if actual_mode != expected_mode:
             raise SystemExit(f"unexpected archive permissions for {info.filename}: {oct(actual_mode)}")
-    with package.open(f"zygisk/{abi}.so") as source, open(packaged_library, "wb") as target:
-        shutil.copyfileobj(source, target)
+    for abi in abis:
+        with package.open(f"zygisk/{abi}.so") as source:
+            with open(os.path.join(packaged_library_dir, f"{abi}.so"), "wb") as target:
+                shutil.copyfileobj(source, target)
 PY
 
 [[ -s "$archive" ]] || fail "ZIP generation failed"
-[[ -s "$packaged_library" ]] || fail "ZIP does not contain a readable ABI library"
-validate_library "$packaged_library" "packaged library"
+for selected_abi in "${selected_abis[@]}"; do
+    packaged_library="$packaged_library_dir/$selected_abi.so"
+    [[ -s "$packaged_library" ]] ||
+        fail "ZIP does not contain a readable $selected_abi library"
+    validate_library "$packaged_library" "packaged $selected_abi library" \
+        "$(abi_elf_machine "$selected_abi")"
+done
 mv -f -- "$archive" "$output_path" || fail "unable to write ZIP to $output_path"
 printf 'Validated Magisk-app module ZIP: %s\n' "$output_path"
-printf 'ABI: %s; exported zygisk_module_entry: exactly once\n' "$abi"
+printf 'ABIs: %s; exported zygisk_module_entry: exactly once for each ABI\n' \
+    "${selected_abis[*]}"
 if [[ "$has_process_config" -eq 1 ]]; then
     printf 'Process filter: processes.conf included; malformed or unavailable config denies all\n'
 else
